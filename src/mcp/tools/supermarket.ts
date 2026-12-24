@@ -23,7 +23,7 @@ export const SUPERMARKET_TOOLS: ToolDefinition[] = [
   {
     name: "supermarket_store_list",
     description:
-      "Find a supermarket chain's stores. Prices and stock are per store, so pick one with supermarket_store_set before searching.",
+      "Find a supermarket chain's stores, to change the household's saved store. Only needed when the user asks to change store, or another supermarket_ tool reports that none is selected.",
     inputSchema: {
       type: "object",
       properties: {
@@ -34,7 +34,7 @@ export const SUPERMARKET_TOOLS: ToolDefinition[] = [
   },
   {
     name: "supermarket_store_set",
-    description: "Save the household's store for a supermarket chain, used by the other supermarket_ tools.",
+    description: "Save the household's default store for a supermarket chain. It persists across conversations.",
     inputSchema: {
       type: "object",
       properties: {
@@ -47,7 +47,7 @@ export const SUPERMARKET_TOOLS: ToolDefinition[] = [
   {
     name: "supermarket_product_search",
     description:
-      "Search products sold at the household's supermarket store, with prices. Set include_nutrition to compare the nutrition of the top results.",
+      "Search supermarket products, with prices. Set include_nutrition to compare the nutrition of the top results.",
     inputSchema: {
       type: "object",
       properties: {
@@ -114,13 +114,15 @@ function storePreferenceKey(provider: SupermarketProvider): string {
   return `supermarket_store:${provider.id}`;
 }
 
-async function savedStoreId(
+// The preference's notes hold the store name, so it can be reported without calling the chain.
+async function savedStore(
   db: D1Database,
   householdId: string,
   provider: SupermarketProvider,
-): Promise<string | null> {
+): Promise<{ id: string; name: string | undefined } | null> {
   const [preference] = await listPreferences(db, householdId, storePreferenceKey(provider));
-  return preference && provider.isStoreId(preference.value) ? preference.value : null;
+  if (!preference || !provider.isStoreId(preference.value)) return null;
+  return { id: preference.value, name: preference.notes ?? undefined };
 }
 
 function toSearchResult(p: ProductSummary) {
@@ -240,7 +242,7 @@ async function dispatch(
     const words = typeof args["query"] === "string" ? args["query"].toLowerCase().split(/\s+/) : [];
     return json({
       provider: provider.id,
-      current_store_id: await savedStoreId(db, householdId, provider),
+      current_store_id: (await savedStore(db, householdId, provider))?.id ?? null,
       stores: stores.filter((s) => {
         const text = `${s.name} ${s.address ?? ""}`.toLowerCase();
         return words.every((word) => text.includes(word));
@@ -248,12 +250,13 @@ async function dispatch(
     });
   }
 
-  const storeId = await savedStoreId(db, householdId, provider);
-  if (!storeId) {
+  const store = await savedStore(db, householdId, provider);
+  if (!store) {
     return fail(
-      `No ${provider.name} store selected — ask the user where they shop, then use supermarket_store_list and supermarket_store_set`,
+      `No ${provider.name} store selected — ask the user where they shop, then use supermarket_store_list and supermarket_store_set (or they can choose it in the web app under Integrations)`,
     );
   }
+  const storeId = store.id;
 
   if (name === "supermarket_product_search") {
     const query = typeof args["query"] === "string" ? args["query"].trim() : "";
@@ -277,7 +280,7 @@ async function dispatch(
         }
       }),
     );
-    return json({ provider: provider.id, total_matches: totalMatches, products: results });
+    return json({ provider: provider.id, store: store.name, total_matches: totalMatches, products: results });
   }
 
   const productId = typeof args["product_id"] === "string" ? args["product_id"] : "";

@@ -250,6 +250,8 @@ Product, ingredient and nutrition search. Every tool takes an optional `provider
 | `supermarket_product_get` | Ingredients, allergens, nutrition panel, barcode |
 | `supermarket_macros_import` | Save a product's panel to `ingredient_macros` |
 
+The saved store is per household and used automatically; users can also pick it in the web app (Integrations tab).
+
 Imported profiles feed `food_log_add` and `food_log_log_meal`, and record their origin in `ingredient_macros.source*` (`source` is the provider id). A manual `ingredient_macros_set` clears it. Fresh produce and meat often have no panel.
 
 **Providers** live in `src/supermarkets/`. To add a chain, implement `SupermarketProvider` (`types.ts`) and add it to `PROVIDERS` in `index.ts`; the tools need no changes. The provider maps its API into the shared shapes (money in dollars, nutrition per 100g/ml and per serving) and validates its own store and product ids.

@@ -107,10 +107,11 @@ describe("supermarket tools", () => {
   });
 
   it("searches with prices and nutrition per 100g", async () => {
-    const result = await data<{ products: Array<Record<string, unknown>> }>("supermarket_product_search", {
+    const result = await data<{ store: string; products: Array<Record<string, unknown>> }>("supermarket_product_search", {
       query: "yoghurt",
       include_nutrition: true,
     });
+    expect(result.store).toBe("New World Metro");
     expect(result.products[0]).toMatchObject({
       price: 9.69,
       nutrition_per_100: { calories: 74.1, protein_g: 9.5, sodium_mg: 35, fat_g: null },

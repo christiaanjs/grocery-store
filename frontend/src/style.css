@@ -1295,3 +1295,12 @@ button {
   color: #b91c1c;
   margin-top: 0.5rem;
 }
+
+.integration-card + .integration-card {
+  margin-top: 1rem;
+}
+
+.integration-icon--store {
+  background: #d71920;
+  font-size: 0.85rem;
+}

@@ -292,3 +292,17 @@ export const exportGroceryListToKeep = (params: {
       body: JSON.stringify(params),
     },
   );
+
+// ── Supermarket ───────────────────────────────────────────────────────────
+
+export interface SupermarketStore {
+  id: string;
+  name: string;
+  address?: string;
+}
+
+export const listSupermarketStores = () =>
+  mcpCall<{ current_store_id: string | null; stores: SupermarketStore[] }>("supermarket_store_list", {});
+
+export const setSupermarketStore = (storeId: string) =>
+  mcpCall<{ store: SupermarketStore }>("supermarket_store_set", { store_id: storeId });
