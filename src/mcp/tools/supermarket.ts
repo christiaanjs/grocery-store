@@ -364,7 +364,7 @@ async function priceItem(
   provider: SupermarketProvider,
   storeId: string,
   piece: Amount | undefined,
-): Promise<Partial<PricedGroceryItem>> {
+): Promise<Partial<PricedGroceryItem> & { failed?: true }> {
   const linked = { product_id: link.product_id, label: link.label, url: provider.productUrl(link.product_id) };
   try {
     const product = await provider.getProduct(storeId, link.product_id);
@@ -375,7 +375,7 @@ async function priceItem(
     };
   } catch (error) {
     console.error("Price lookup failed", { productId: link.product_id, error });
-    return { product: linked, note: "Couldn't get a price at this store" };
+    return { product: linked, note: "Couldn't get a price at this store", failed: true };
   }
 }
 
@@ -407,18 +407,32 @@ async function priceGroceryList(
     item.note = "Not priced — too many items at once";
   }
   const lookups = linked.slice(0, MAX_PRICE_LOOKUPS);
+  // A whole batch failing means the chain isn't answering: waiting out the rest would
+  // only run past the caller's time limit.
+  let down = false;
   for (let i = 0; i < lookups.length; i += PRICE_LOOKUP_BATCH) {
-    await Promise.all(
+    if (down) {
+      for (const item of lookups.slice(i)) {
+        const link = linkFor.get(item)!;
+        item.product = { product_id: link.product_id, label: link.label, url: provider.productUrl(link.product_id) };
+        item.note = "Couldn't get a price at this store";
+      }
+      break;
+    }
+    const failures = await Promise.all(
       lookups.slice(i, i + PRICE_LOOKUP_BATCH).map(async (item) => {
-        Object.assign(item, await priceItem(
+        const { failed, ...priced } = await priceItem(
           item,
           linkFor.get(item)!,
           provider,
           store.id,
           pieceSize(names.pick(item.name, profiles, (p) => p.name)),
-        ));
+        );
+        Object.assign(item, priced);
+        return failed === true;
       }),
     );
+    down = failures.length === PRICE_LOOKUP_BATCH && failures.every(Boolean);
   }
 
   const costs = items.flatMap((item) => (item.cost === undefined ? [] : [item.cost]));

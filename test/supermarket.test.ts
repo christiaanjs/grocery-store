@@ -80,6 +80,9 @@ const PRODUCTS: Record<string, unknown> = {
   },
 };
 
+let outage = false;
+let outageCalls = 0;
+
 beforeAll(() => {
   // Writing a meal embeds it, and these bindings have no local implementation.
   vi.spyOn(env.AI!, "run").mockResolvedValue({ shape: [1, 768], data: [new Array(768).fill(0)] } as never);
@@ -98,7 +101,15 @@ beforeAll(() => {
         products: [{ productId: "5223553-EA-000", name: "Greek Yoghurt", singlePrice: { price: 969 } }],
       });
     }
-    const product = PRODUCTS[url.split("/product/")[1] ?? ""];
+    const productId = url.split("/product/")[1] ?? "";
+    if (productId.startsWith("90")) {
+      if (outage) {
+        outageCalls++;
+        return new Response("unavailable", { status: 503 });
+      }
+      return Response.json({ productId, name: "Outage item", displayName: "ea", price: 100 });
+    }
+    const product = PRODUCTS[productId];
     return product ? Response.json(product) : new Response("not found", { status: 404 });
   });
 });
@@ -214,6 +225,28 @@ describe("supermarket tools", () => {
     const result = await call("supermarket_macros_import", { name: "stock powder", product_id: "5000004-EA-000" });
     expect(result.isError).toBe(true);
     expect(result.text).toContain("sold by weight");
+  });
+
+  it("stops asking for prices once a whole batch fails", async () => {
+    const date = "2027-05-01";
+    const names = Array.from({ length: 13 }, (_, i) => `outage ${i}`);
+    for (const [i, name] of names.entries()) {
+      await data("supermarket_product_link", { name, product_id: `9${String(i).padStart(6, "0")}-EA-000` });
+    }
+    await data("meal_plan_set", { meals: [{ date, name: "all of them", ingredients: names.map((name) => ({ name })) }] });
+    outage = true;
+    const list = await data<{ priced: number; items: { note?: string }[] }>("grocery_list_price", {
+      date_from: date,
+      date_to: date,
+      include_keep_in_stock: false,
+    });
+    expect(outageCalls).toBe(6);
+    expect(list.priced).toBe(0);
+    expect(list.items.every((i) => i.note === "Couldn't get a price at this store")).toBe(true);
+    outageCalls = 0;
+    await data("meal_plan_evaluate", { date_from: date, date_to: date });
+    expect(outageCalls).toBe(6);
+    outage = false;
   });
 
   it("validates product ids and reports API failures as tool errors", async () => {

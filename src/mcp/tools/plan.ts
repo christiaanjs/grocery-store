@@ -202,8 +202,10 @@ async function lookupProducts(
   const found = new Map<string, ProductDetail>();
   const wanted = productIds.slice(0, MAX_PRICE_LOOKUPS);
   for (let i = 0; i < wanted.length; i += PRICE_LOOKUP_BATCH) {
+    const batch = wanted.slice(i, i + PRICE_LOOKUP_BATCH);
+    const before = found.size;
     await Promise.all(
-      wanted.slice(i, i + PRICE_LOOKUP_BATCH).map(async (id) => {
+      batch.map(async (id) => {
         try {
           found.set(id, await provider.getProduct(storeId, id));
         } catch (error) {
@@ -211,6 +213,8 @@ async function lookupProducts(
         }
       }),
     );
+    // A whole batch failing means the chain isn't answering: report nutrition without prices.
+    if (batch.length === PRICE_LOOKUP_BATCH && found.size === before) break;
   }
   return found;
 }
