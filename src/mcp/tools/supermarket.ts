@@ -153,7 +153,7 @@ function storePreferenceKey(provider: SupermarketProvider): string {
 }
 
 // The preference's notes hold the store name, so it can be reported without calling the chain.
-async function savedStore(
+export async function savedStore(
   db: D1Database,
   householdId: string,
   provider: SupermarketProvider,

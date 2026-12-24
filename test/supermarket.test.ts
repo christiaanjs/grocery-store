@@ -256,4 +256,45 @@ describe("supermarket tools", () => {
     expect(day.incomplete["calories"]).toEqual(["Gap flat white"]);
     expect(day.incomplete["carbs_g"]).toEqual(["Gap flat white"]);
   });
+
+  it("evaluates a draft plan against targets and a budget without saving it", async () => {
+    await data("plan_targets_set", {
+      per_day: { calories: { min: 100, max: 2000 }, protein_g: { min: 500 } },
+      budget_per_week: 10,
+    });
+    await data("ingredient_macros_set", { name: "plan yoghurt", calories: 100, protein_g: 10 });
+    await data("supermarket_product_link", { name: "plan yoghurt", product_id: "5223553-EA-000" });
+    const yoghurt = { name: "plan yoghurt", quantity: 1200, unit: "g" };
+    const draft = {
+      servings: 2,
+      meals: [
+        { date: "2031-03-01", name: "Bowls", ingredients: [yoghurt] },
+        { date: "2031-03-02", name: "Mystery", ingredients: [{ name: "plan unknown", quantity: 1 }] },
+      ],
+    };
+    const result = await data<{
+      days: Array<Record<string, unknown>>;
+      meals: Array<Record<string, unknown>>;
+      shopping: Record<string, unknown>;
+      to_link: string[];
+    }>("meal_plan_evaluate", draft);
+
+    // 1200 g across two people; fibre and the rest have no value so stay incomplete.
+    expect(result.days[0]).toMatchObject({
+      per_person: { calories: 600, protein_g: 60 },
+      against_targets: { calories: "within", protein_g: "below" },
+    });
+    // Nothing is known about the second day, so neither target can be judged.
+    expect(result.days[1]).toMatchObject({ against_targets: { calories: "unknown", protein_g: "unknown" } });
+    // Uses 1.5 of an 800 g tub at $7.50; two tubs have to be bought.
+    expect(result.meals[0]).toMatchObject({ ingredient_cost: 11.25, not_costed: [] });
+    expect(result.shopping).toMatchObject({ total: 15, budget: 10, against_budget: "over", unpriced: ["plan unknown"] });
+    expect(result.to_link).toEqual(["plan unknown"]);
+    expect(await data("meal_plan_get", { date: "2031-03-01" })).toEqual([]);
+  });
+
+  it("rejects targets it can't use", async () => {
+    expect((await call("plan_targets_set", { per_day: { sugar: { max: 1 } } })).isError).toBe(true);
+    expect((await call("plan_targets_set", { per_day: { calories: { min: 2, max: 1 } } })).isError).toBe(true);
+  });
 });

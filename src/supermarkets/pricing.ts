@@ -76,3 +76,24 @@ export function estimatePurchase(
     note: item.quantity !== undefined ? "Amount doesn't match the pack size — assumed one" : undefined,
   };
 }
+
+/**
+ * The cost of just the amount a recipe uses, ignoring that packs are bought whole and
+ * multi-buys. Undefined when the amount can't be compared with what's sold.
+ */
+export function usedCost(
+  item: { quantity?: number; unit?: string },
+  product: Pricing & { size?: string; averageUnitGrams?: number },
+): number | undefined {
+  const { price } = product;
+  if (price === undefined || item.quantity === undefined) return undefined;
+  const need = toAmount(item.quantity, item.unit ?? "");
+  if (!need) return undefined;
+  if (product.soldBy === "kg") {
+    if (need.kind === "g") return (need.value / 1000) * price;
+    if (need.kind === "count" && product.averageUnitGrams) return ((need.value * product.averageUnitGrams) / 1000) * price;
+    return undefined;
+  }
+  const pack = product.size ? parsePackSize(product.size) : null;
+  return pack && pack.kind === need.kind ? (need.value / pack.value) * price : undefined;
+}

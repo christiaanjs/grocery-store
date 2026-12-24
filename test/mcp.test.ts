@@ -128,6 +128,8 @@ describe("tools/list", () => {
       "supermarket_product_link",
       "supermarket_product_unlink",
       "grocery_list_price",
+      "plan_targets_set",
+      "meal_plan_evaluate",
     ]);
   });
 

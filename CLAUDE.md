@@ -238,6 +238,10 @@ Add new tools in `src/mcp/tools/`. Each file exports a `definition` (JSON Schema
 | `meal_plan_delete` | Remove meals for specific days |
 | `meal_plan_suggest` | (future) Suggest meals based on what's in the pantry |
 
+### Plan evaluation
+
+`plan_targets_set` saves per-person daily nutrient ranges and a weekly budget (preference `nutrition_targets`). `meal_plan_evaluate` scores a draft (`meals`, unsaved) or the saved plan against them (`src/mcp/tools/plan.ts`). A target is `unknown` when missing values could change the answer, and so is the budget when something is unpriced.
+
 ### Supermarket tools
 
 Product, ingredient and nutrition search. Every tool takes an optional `provider` (default `newworld`).

@@ -39,6 +39,19 @@ type MealSetAction = { action: "set"; date: string; name: string; ingredients?: 
 type MealClearAction = { action: "clear"; date: string };
 type MealAction = MealSetAction | MealClearAction;
 
+export function parseIngredients(raw: unknown): MealIngredient[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.flatMap((i: unknown) => {
+    if (typeof i !== "object" || i === null) return [];
+    const ing = i as Record<string, unknown>;
+    if (typeof ing["name"] !== "string") return [];
+    const result: MealIngredient = { name: ing["name"] };
+    if (typeof ing["quantity"] === "number") result.quantity = ing["quantity"];
+    if (typeof ing["unit"] === "string") result.unit = ing["unit"];
+    return [result];
+  });
+}
+
 function parseMealAction(raw: unknown): MealAction | null {
   if (typeof raw !== "object" || raw === null) return null;
   const obj = raw as Record<string, unknown>;
@@ -51,17 +64,7 @@ function parseMealAction(raw: unknown): MealAction | null {
 
   const entry: MealSetAction = { action: "set", date: obj["date"], name: obj["name"] };
 
-  if (Array.isArray(obj["ingredients"])) {
-    entry.ingredients = obj["ingredients"].flatMap((i) => {
-      if (typeof i !== "object" || i === null) return [];
-      const ing = i as Record<string, unknown>;
-      if (typeof ing["name"] !== "string") return [];
-      const result: MealIngredient = { name: ing["name"] };
-      if (typeof ing["quantity"] === "number") result.quantity = ing["quantity"];
-      if (typeof ing["unit"] === "string") result.unit = ing["unit"];
-      return [result];
-    });
-  }
+  if (Array.isArray(obj["ingredients"])) entry.ingredients = parseIngredients(obj["ingredients"]);
 
   if (Array.isArray(obj["steps"])) {
     entry.steps = obj["steps"].filter((s): s is string => typeof s === "string");

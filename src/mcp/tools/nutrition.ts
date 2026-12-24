@@ -93,7 +93,7 @@ function optionalNumber(args: Record<string, unknown>, key: string): number | nu
   return typeof value === "number" ? value : undefined;
 }
 
-function zeroTotals(): NutritionTotals {
+export function zeroTotals(): NutritionTotals {
   return { calories: 0, protein_g: 0, carbs_g: 0, fat_g: 0, fiber_g: 0, saturated_fat_g: 0, sodium_mg: 0 };
 }
 
@@ -218,7 +218,7 @@ async function resolveEntry(
 // Aggregates a saved meal's ingredient list into a single set of totals using stored
 // ingredient_macros profiles, scaled by each ingredient's quantity. Ingredients with no
 // stored macros are skipped and reported back so the caller can flag them as missing.
-async function computeMealNutrition(
+export async function computeMealNutrition(
   db: D1Database,
   householdId: string,
   ingredients: MealIngredient[],
