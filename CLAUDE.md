@@ -200,10 +200,12 @@ CREATE TABLE pantry_items (
   updated_at INTEGER NOT NULL
 );
 
-CREATE TABLE meal_plans (
+CREATE TABLE meal_entries (
   id TEXT PRIMARY KEY,
   household_id TEXT NOT NULL REFERENCES households(id),
   date TEXT NOT NULL,           -- ISO date (YYYY-MM-DD)
+  slot TEXT NOT NULL,           -- breakfast | lunch | dinner | snack
+  servings REAL,
   name TEXT NOT NULL,
   ingredients TEXT,             -- JSON-encoded MealIngredient[]
   steps TEXT,                   -- JSON-encoded string[]
@@ -211,7 +213,7 @@ CREATE TABLE meal_plans (
 );
 
 CREATE INDEX idx_pantry_household ON pantry_items(household_id);
-CREATE INDEX idx_meals_household_date ON meal_plans(household_id, date);
+CREATE INDEX idx_meal_entries_household_date ON meal_entries(household_id, date);
 ```
 
 ---
@@ -234,9 +236,18 @@ Add new tools in `src/mcp/tools/`. Each file exports a `definition` (JSON Schema
 | Tool | Description |
 |------|-------------|
 | `meal_plan_get` | Get meals for a date range |
-| `meal_plan_set` | Set or update meals for specific days |
+| `meal_plan_set` | Set, update or clear meals (one per date and slot) |
 | `meal_plan_delete` | Remove meals for specific days |
+| `meal_plan_move` | Move or swap a meal, with its rating |
 | `meal_plan_suggest` | (future) Suggest meals based on what's in the pantry |
+
+A day holds one meal per slot (`breakfast`, `lunch`, `dinner` — the default — `snack`). An update keeps the ingredients, steps and servings it leaves out. Ratings are per date, slot and meal version, so move meals with `meal_plan_move`, not by clearing and re-adding them.
+
+`servings` is how many people a recipe feeds: `food_log_log_meal` logs `portions / servings` of it and `meal_plan_evaluate` reports per person. It falls back to the servings saved with the targets, then 1.
+
+### Quantities and units
+
+Units are defined once in `types/units.ts`: mass, volume (including NZ tsp/tbsp/cup), counts (clove, slice…) and packs (can, jar, bunch…). Meals reject other units. The grocery list converts within a family and, for an in-stock item with a smaller pantry quantity, lists the shortfall (`quantity`) and what's on hand (`have`).
 
 ### Ingredients and their names
 
@@ -246,7 +257,7 @@ Tools: `ingredient_list` (with possible duplicates), `ingredient_get`, `ingredie
 
 ### Plan evaluation
 
-`plan_targets_set` saves per-person daily nutrient ranges and a weekly budget (preference `nutrition_targets`). `meal_plan_evaluate` scores a draft (`meals`, unsaved) or the saved plan against them (`src/mcp/tools/plan.ts`). A target is `unknown` when missing values could change the answer, and so is the budget when something is unpriced.
+`plan_targets_set` saves per-person daily nutrient ranges, a weekly budget and default servings (preference `nutrition_targets`). `meal_plan_evaluate` scores a draft (`meals`, unsaved) or the saved plan against them (`src/mcp/tools/plan.ts`). The web app's Targets tab edits the targets and evaluates the saved plan. A target is `unknown` when missing values could change the answer, and so is the budget when something is unpriced.
 
 ### Supermarket tools
 

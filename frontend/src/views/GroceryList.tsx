@@ -11,9 +11,11 @@ function addDays(date: Date, days: number): Date {
 }
 
 function formatItem(item: GroceryItem): string {
-  if (item.quantity !== undefined && item.unit) return `${item.name} (${item.quantity} ${item.unit})`;
-  if (item.quantity !== undefined) return `${item.name} (${item.quantity})`;
-  return item.name;
+  if (item.quantity === undefined) return item.name;
+  const unit = item.unit ? ` ${item.unit}` : "";
+  // `have` means the pantry has some, and the quantity is what's still needed.
+  const short = item.have === undefined ? "" : ` more, have ${item.have}${unit}`;
+  return `${item.name} (${item.quantity}${unit}${short})`;
 }
 
 function itemKey(item: GroceryItem): string {
@@ -178,7 +180,8 @@ export function GroceryList({ onAuthError }: { onAuthError: (err: unknown) => vo
         toBuy.map(i => ({
           name: i.name,
           ...(i.category != null ? { category: i.category } : {}),
-          ...(i.quantity !== undefined ? { quantity: i.quantity } : {}),
+          // A shortfall is bought on top of what's already there.
+          ...(i.quantity !== undefined ? { quantity: i.quantity + (i.have ?? 0) } : {}),
           ...(i.unit !== undefined ? { unit: i.unit } : {}),
           in_stock: true,
         })),

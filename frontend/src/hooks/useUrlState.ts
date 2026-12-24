@@ -1,5 +1,5 @@
 export type Filter = "all" | "in_stock" | "out_of_stock";
-export type Tab = "pantry" | "meals" | "grocery" | "history" | "nutrition" | "integrations";
+export type Tab = "pantry" | "meals" | "grocery" | "history" | "nutrition" | "targets" | "integrations";
 
 export interface UrlState {
   tab: Tab;
@@ -23,6 +23,8 @@ export function parseUrl(): UrlState {
         ? "history"
         : path === "/nutrition"
         ? "nutrition"
+        : path === "/targets"
+        ? "targets"
         : path === "/integrations"
         ? "integrations"
         : "meals",
@@ -44,6 +46,8 @@ function buildUrl(state: UrlState): string {
       ? "/history"
       : state.tab === "nutrition"
       ? "/nutrition"
+      : state.tab === "targets"
+      ? "/targets"
       : state.tab === "integrations"
       ? "/integrations"
       : "/pantry";

@@ -1,6 +1,7 @@
 import { getValidToken, clearTokens } from "./auth.ts";
-export type { PantryItem, MealIngredient, MealEntryData, GroceryItem, IngredientMacrosData, FoodLogEntryData, NutritionTotals, SupermarketProduct, PricedGroceryItem, GroceryPricing, IngredientDetail } from "../../types/shared.ts";
-import type { PantryItem, MealIngredient, MealEntryData, GroceryItem, IngredientMacrosData, FoodLogEntryData, NutritionTotals, SupermarketProduct, GroceryPricing, IngredientDetail } from "../../types/shared.ts";
+export type { PantryItem, MealIngredient, MealEntryData, GroceryItem, IngredientMacrosData, FoodLogEntryData, NutritionTotals, SupermarketProduct, PricedGroceryItem, GroceryPricing, IngredientDetail, MealSlot, PlanTargets, PlanEvaluation, TargetStatus, NutrientRange } from "../../types/shared.ts";
+import { MEAL_SLOTS } from "../../types/shared.ts";
+import type { PantryItem, MealIngredient, MealEntryData, GroceryItem, IngredientMacrosData, FoodLogEntryData, NutritionTotals, SupermarketProduct, GroceryPricing, IngredientDetail, MealSlot, PlanTargets, PlanEvaluation, NutrientRange } from "../../types/shared.ts";
 
 const WORKER_BASE = import.meta.env.VITE_WORKER_URL ?? "";
 
@@ -133,11 +134,22 @@ export const bulkUpdatePantry = (
 export const getMealPlan = (dateFrom: string, dateTo: string) =>
   mcpCall<MealEntryData[]>("meal_plan_get", { date_from: dateFrom, date_to: dateTo });
 
-export const setMeals = (meals: Array<MealEntryData | { date: string }>) =>
+export { MEAL_SLOTS };
+
+export const setMeals = (meals: Array<MealEntryData | { date: string; slot?: MealSlot }>) =>
   mcpCall<MealEntryData[]>("meal_plan_set", { meals });
 
-export const deleteMeals = (dates: string[]) =>
-  mcpCall<void>("meal_plan_delete", { dates });
+export const deleteMeals = (dates: string[], slot?: MealSlot) =>
+  mcpCall<void>("meal_plan_delete", { dates, slot });
+
+/** Moves a meal and its rating, swapping with any meal at the destination. */
+export const moveMeal = (from: { date: string; slot: MealSlot }, to: { date: string; slot: MealSlot }) =>
+  mcpCall<MealEntryData[]>("meal_plan_move", {
+    from_date: from.date,
+    from_slot: from.slot,
+    to_date: to.date,
+    to_slot: to.slot,
+  });
 
 export interface MealFeedback {
   date: string;
@@ -146,10 +158,10 @@ export interface MealFeedback {
   tags?: string[];
 }
 
-export const getMealFeedback = (date: string) =>
-  mcpCall<MealFeedback | null>("meal_feedback_get", { date });
+export const getMealFeedback = (date: string, slot?: MealSlot) =>
+  mcpCall<MealFeedback | null>("meal_feedback_get", { date, slot });
 
-export const setMealFeedback = (feedback: { date: string; rating?: number; notes?: string; tags?: string[] }) =>
+export const setMealFeedback = (feedback: { date: string; slot?: MealSlot; rating?: number; notes?: string; tags?: string[] }) =>
   mcpCall<MealFeedback>("meal_feedback_set", feedback as Record<string, unknown>);
 
 export const getGroceryList = (dateFrom: string, dateTo: string, includeKeepInStock = true) =>
@@ -157,6 +169,7 @@ export const getGroceryList = (dateFrom: string, dateTo: string, includeKeepInSt
 
 export interface MealSearchResult {
   date: string;
+  slot: MealSlot;
   name: string;
   ingredients?: MealIngredient[];
   steps?: string[];
@@ -169,6 +182,7 @@ export interface MealSearchResult {
 
 export interface MealSuggestion {
   date: string;
+  slot: MealSlot;
   name: string;
   rating?: number;
   tags?: string[];
@@ -280,8 +294,33 @@ export const getFoodLogRange = (dateFrom: string, dateTo: string) =>
 export const deleteFoodLogEntries = (opts: { ids?: string[]; dates?: string[] }) =>
   mcpCall<{ deleted: number }>("food_log_delete", opts as Record<string, unknown>);
 
-export const logMealToFoodLog = (date: string, opts: { log_date?: string; meal_category?: string } = {}) =>
-  mcpCall<FoodLogDay>("food_log_log_meal", { date, ...opts });
+export const logMealToFoodLog = (
+  date: string,
+  opts: { log_date?: string; meal_category?: string; slot?: MealSlot; portions?: number } = {},
+) => mcpCall<FoodLogDay & { portion?: string }>("food_log_log_meal", { date, ...opts });
+
+// ── Targets and plan evaluation ───────────────────────────────────────────
+
+export async function getPlanTargets(): Promise<PlanTargets> {
+  const [preference] = await mcpCall<{ value: string }[]>("preferences_list", { key: "nutrition_targets" });
+  if (!preference) return { per_day: {} };
+  try {
+    const parsed = JSON.parse(preference.value) as Partial<PlanTargets>;
+    return { ...parsed, per_day: parsed.per_day ?? {} };
+  } catch {
+    return { per_day: {} };
+  }
+}
+
+// null clears a value; a key left out is unchanged.
+export const setPlanTargets = (targets: {
+  per_day: Partial<Record<keyof NutritionTotals, NutrientRange | null>>;
+  budget_per_week: number | null;
+  servings: number | null;
+}) => mcpCall<PlanTargets>("plan_targets_set", targets as unknown as Record<string, unknown>);
+
+export const evaluatePlan = (dateFrom: string, dateTo: string) =>
+  mcpCall<PlanEvaluation>("meal_plan_evaluate", { date_from: dateFrom, date_to: dateTo });
 
 export const exportGroceryListToKeep = (params: {
   date_from: string;

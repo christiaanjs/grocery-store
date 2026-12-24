@@ -19,6 +19,30 @@ function nutrient(type: string, qty: number, uom: string, extra: Record<string, 
 const perServing = { nutrientBasisQty: 160, nutrientBasisQuantityType: "BY_SERVING" };
 
 const PRODUCTS: Record<string, unknown> = {
+  "5000002-EA-000": {
+    productId: "5000002-EA-000",
+    name: "Tortillas",
+    displayName: "6pk",
+    nutritionalInfo: {
+      noServesPerPack: 3,
+      nutrients: [
+        nutrient("ENER-", 1200, "KJO"),
+        nutrient("ENER-", 1008, "KJO", { nutrientBasisQty: 84, nutrientBasisQuantityType: "BY_SERVING" }),
+      ],
+    },
+  },
+  "5000003-EA-000": {
+    productId: "5000003-EA-000",
+    name: "Wraps",
+    displayName: "15 x 43g",
+    nutritionalInfo: { nutrients: [nutrient("ENER-", 1200, "KJO")] },
+  },
+  "5000004-EA-000": {
+    productId: "5000004-EA-000",
+    name: "Stock Powder",
+    displayName: "150g",
+    nutritionalInfo: { nutrients: [nutrient("ENER-", 30, "KJO", { nutrientBasisQtyUom: "MLT" })] },
+  },
   "5223553-EA-000": {
     productId: "5223553-EA-000",
     name: "Greek Yoghurt",
@@ -173,6 +197,23 @@ describe("supermarket tools", () => {
     expect((await call("supermarket_macros_import", { product_id: "5000001-EA-000", name: "stock" })).text).toContain(
       "prepared",
     );
+  });
+
+  it("takes the size of one piece from a multipack", async () => {
+    expect(await data("supermarket_macros_import", { name: "tortillas six", product_id: "5000002-EA-000" })).toMatchObject({
+      unit_size: 42,
+      unit_size_unit: "g",
+    });
+    expect(await data("supermarket_macros_import", { name: "wraps", product_id: "5000003-EA-000" })).toMatchObject({
+      unit_size: 43,
+      unit_size_unit: "g",
+    });
+  });
+
+  it("refuses a per-ml panel on a pack sold by weight", async () => {
+    const result = await call("supermarket_macros_import", { name: "stock powder", product_id: "5000004-EA-000" });
+    expect(result.isError).toBe(true);
+    expect(result.text).toContain("sold by weight");
   });
 
   it("validates product ids and reports API failures as tool errors", async () => {

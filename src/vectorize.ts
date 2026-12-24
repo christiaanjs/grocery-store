@@ -1,5 +1,6 @@
 import type { Env } from "./types.ts";
-import { EMBEDDING_MODEL, EMBEDDING_DIMENSIONS, buildMealText } from "./embedding-config.ts";
+import { MEAL_SLOTS, type MealSlot } from "../types/shared.ts";
+import { EMBEDDING_MODEL, EMBEDDING_DIMENSIONS, buildMealText, mealVectorId } from "./embedding-config.ts";
 
 export { buildMealText };
 
@@ -27,7 +28,7 @@ export async function embedText(ai: Ai, text: string): Promise<number[]> {
 export async function upsertMealVector(
   index: VectorizeIndex,
   householdId: string,
-  date: string,
+  { date, slot }: { date: string; slot: MealSlot },
   ai: Ai,
   name: string,
   ingredients: string | null,
@@ -36,18 +37,19 @@ export async function upsertMealVector(
   const text = buildMealText(name, ingredients, tags);
   const values = await embedText(ai, text);
   await index.upsert([{
-    id: `${householdId}:${date}`,
+    id: mealVectorId(householdId, date, slot),
     values,
-    metadata: { household_id: householdId, date },
+    metadata: { household_id: householdId, date, slot },
   }]);
 }
 
 export async function deleteMealVector(
   index: VectorizeIndex,
   householdId: string,
-  date: string,
+  { date, slot }: { date: string; slot?: MealSlot },
 ): Promise<void> {
-  await index.deleteByIds([`${householdId}:${date}`]);
+  // Without a slot, every meal on the day.
+  await index.deleteByIds((slot ? [slot] : MEAL_SLOTS).map((s) => mealVectorId(householdId, date, s)));
 }
 
 export async function queryMealVectors(
@@ -56,12 +58,15 @@ export async function queryMealVectors(
   ai: Ai,
   query: string,
   topK = 5,
-): Promise<string[]> {
+): Promise<{ date: string; slot: MealSlot }[]> {
   const values = await embedText(ai, query);
   const result = await index.query(values, {
     topK,
     filter: { household_id: { $eq: householdId } },
     returnMetadata: "all",
   });
-  return result.matches.map((m) => (m.metadata as { date: string }).date);
+  return result.matches.map((m) => {
+    const { date, slot } = m.metadata as { date: string; slot?: MealSlot };
+    return { date, slot: slot ?? "dinner" };
+  });
 }

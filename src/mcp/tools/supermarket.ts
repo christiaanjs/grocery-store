@@ -2,6 +2,7 @@ import type { ToolDefinition, ToolResult } from "../../types.ts";
 import {
   deleteIngredientProduct,
   getIngredientMacrosByName,
+  listIngredientMacros,
   listIngredientProducts,
   loadIngredientNames,
   setIngredientProduct,
@@ -10,7 +11,7 @@ import {
   upsertIngredientMacros,
 } from "../../db/queries.ts";
 import { GROCERY_RANGE_SCHEMA, loadGroceryList } from "./grocery.ts";
-import { estimatePurchase } from "../../supermarkets/pricing.ts";
+import { estimatePurchase, parsePackSize, pieceSize, type Amount } from "../../supermarkets/pricing.ts";
 import { DEFAULT_PROVIDER_ID, PROVIDERS, getProvider } from "../../supermarkets/index.ts";
 import type { NutritionPanel, Pricing, ProductDetail, ProductSummary, SupermarketProvider } from "../../supermarkets/types.ts";
 import type { GroceryItem, GroceryPricing, PricedGroceryItem } from "../../../types/shared.ts";
@@ -237,14 +238,32 @@ async function savePanel(
       : product.nutrition.per_serving
         ? { portionSize: product.nutrition.per_serving.serving_size, portionUnit: product.nutrition.per_serving.serving_unit }
         : {}),
-    // One serving of a per_serving import is one piece; weighed goods list a typical piece weight.
+    // One serving of a per_serving import is one piece; otherwise work the piece out from the pack.
     ...(basis === "per_serving"
       ? { unitSize: panel.serving_size, unitSizeUnit: panel.serving_unit }
-      : product.averageUnitGrams
-        ? { unitSize: product.averageUnitGrams, unitSizeUnit: "g" as const }
-        : {}),
+      : productPiece(product)),
     source: { source: provider.id, ref: product.productId, label: productLabel(product) },
   });
+}
+
+// The size of one piece: listed for weighed goods, else read off a multipack
+// ("15 x 43g", or "6pk" whose servings add up to the pack's weight).
+export function productPiece(product: ProductDetail): { unitSize?: number; unitSizeUnit?: "g" | "ml" } {
+  if (product.averageUnitGrams) return { unitSize: product.averageUnitGrams, unitSizeUnit: "g" };
+  const pack = product.size ? parsePackSize(product.size) : null;
+  if (!pack) return {};
+  if (pack.pieces && (pack.kind === "g" || pack.kind === "ml")) {
+    return { unitSize: Math.round((pack.value / pack.pieces) * 10) / 10, unitSizeUnit: pack.kind };
+  }
+  const serving = product.nutrition.per_serving;
+  if (pack.kind !== "count" || pack.value < 2 || !product.servingsPerPack || !serving) return {};
+  const size = Math.round(((product.servingsPerPack * serving.serving_size) / pack.value) * 10) / 10;
+  return size > 0 ? { unitSize: size, unitSizeUnit: serving.serving_unit } : {};
+}
+
+// A per-ml panel on a pack sold by weight describes the made-up food, however it is labelled.
+function perVolumeOfDryPack(product: ProductDetail, panel: NutritionPanel): boolean {
+  return panel.serving_unit === "ml" && !!product.size && parsePackSize(product.size)?.kind === "g";
 }
 
 /** The panel an import would store, if the product has one that is safe to use. */
@@ -254,6 +273,7 @@ export function usablePanel(
 ): (NutritionPanel & { calories: number }) | null {
   const panel = product.nutrition[basis];
   if (!panel || panel.calories === null || panel.preparation === "prepared") return null;
+  if (perVolumeOfDryPack(product, panel)) return null;
   return { ...panel, calories: panel.calories };
 }
 
@@ -309,6 +329,12 @@ async function importMacros(
     );
   }
 
+  if (perVolumeOfDryPack(product, panel)) {
+    return fail(
+      `The panel for "${label}" is per 100 ml but the pack is sold by weight, so it describes the made-up food rather than what's in the pack. Enter values with ingredient_macros_set instead.`,
+    );
+  }
+
   const macros = await savePanel(db, householdId, name, provider, product, basis, { ...panel, calories: panel.calories });
 
   return json({
@@ -337,6 +363,7 @@ async function priceItem(
   link: { product_id: string; label: string },
   provider: SupermarketProvider,
   storeId: string,
+  piece: Amount | undefined,
 ): Promise<Partial<PricedGroceryItem>> {
   const linked = { product_id: link.product_id, label: link.label, url: provider.productUrl(link.product_id) };
   try {
@@ -344,7 +371,7 @@ async function priceItem(
     return {
       product: { ...linked, size: product.size },
       ...toPriceFields(product),
-      ...estimatePurchase(item, product),
+      ...estimatePurchase(item, product, piece),
     };
   } catch (error) {
     console.error("Price lookup failed", { productId: link.product_id, error });
@@ -359,12 +386,13 @@ async function priceGroceryList(
   provider: SupermarketProvider,
   store: { id: string; name: string | undefined },
 ): Promise<ToolResult> {
-  const [list, links, names] = await Promise.all([
+  const [list, links, names, profiles] = await Promise.all([
     loadGroceryList(args, db, householdId),
     listIngredientProducts(db, householdId, provider.id),
     loadIngredientNames(db, householdId),
+    listIngredientMacros(db, householdId),
   ]);
-  const items: PricedGroceryItem[] = list.map(({ name, quantity, unit }) => ({ name, quantity, unit }));
+  const items: PricedGroceryItem[] = list.map(({ name, quantity, unit, have }) => ({ name, quantity, unit, have }));
 
   const linkFor = new Map(
     items.flatMap((item) => {
@@ -382,7 +410,13 @@ async function priceGroceryList(
   for (let i = 0; i < lookups.length; i += PRICE_LOOKUP_BATCH) {
     await Promise.all(
       lookups.slice(i, i + PRICE_LOOKUP_BATCH).map(async (item) => {
-        Object.assign(item, await priceItem(item, linkFor.get(item)!, provider, store.id));
+        Object.assign(item, await priceItem(
+          item,
+          linkFor.get(item)!,
+          provider,
+          store.id,
+          pieceSize(names.pick(item.name, profiles, (p) => p.name)),
+        ));
       }),
     );
   }

@@ -29,11 +29,13 @@ CREATE TABLE meal_entries (
   id TEXT PRIMARY KEY,
   household_id TEXT NOT NULL REFERENCES households(id),
   date TEXT NOT NULL,           -- ISO date of the actual day, e.g. '2026-05-07'
+  slot TEXT NOT NULL DEFAULT 'dinner',  -- 'breakfast', 'lunch', 'dinner' or 'snack'
   name TEXT NOT NULL,
   ingredients TEXT,             -- JSON: [{name, quantity?, unit?}]
   steps TEXT,                   -- JSON: string[]
+  servings REAL,                -- people it feeds; NULL uses the household default
   created_at INTEGER NOT NULL,
-  UNIQUE(household_id, date)
+  UNIQUE(household_id, date, slot)
 );
 
 CREATE TABLE preferences (
@@ -64,7 +66,8 @@ CREATE TABLE meal_feedback (
   tags TEXT,           -- JSON: string[]
   meal_snapshot TEXT,  -- JSON snapshot of meal_entries row at feedback creation time
   created_at INTEGER NOT NULL,
-  updated_at INTEGER NOT NULL
+  updated_at INTEGER NOT NULL,
+  slot TEXT NOT NULL DEFAULT 'dinner'
   -- uniqueness enforced by idx_meal_feedback_unique (expression index with ifnull)
 );
 
@@ -129,7 +132,7 @@ CREATE INDEX idx_preferences_household ON preferences(household_id);
 CREATE INDEX idx_preference_history_household ON preference_history(household_id, preference_key);
 CREATE INDEX idx_meal_feedback_household ON meal_feedback(household_id);
 CREATE INDEX idx_meal_feedback_date ON meal_feedback(household_id, date);
-CREATE UNIQUE INDEX idx_meal_feedback_unique ON meal_feedback(household_id, date, ifnull(meal_snapshot, ''));
+CREATE UNIQUE INDEX idx_meal_feedback_unique ON meal_feedback(household_id, date, slot, ifnull(meal_snapshot, ''));
 
 CREATE UNIQUE INDEX idx_ingredient_macros_unique_name ON ingredient_macros(household_id, LOWER(name));
 CREATE INDEX idx_food_log_household_date ON food_log_entries(household_id, date);

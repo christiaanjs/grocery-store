@@ -1,6 +1,11 @@
 export const EMBEDDING_MODEL = "@cf/baai/bge-base-en-v1.5" as const;
 export const EMBEDDING_DIMENSIONS = 768;
 
+/** Dinners keep the id they had when a day held one meal. */
+export function mealVectorId(householdId: string, date: string, slot: string): string {
+  return slot === "dinner" ? `${householdId}:${date}` : `${householdId}:${date}:${slot}`;
+}
+
 export function buildMealText(name: string, ingredients: string | null, tags: string[] = []): string {
   let text = name;
   if (ingredients) {

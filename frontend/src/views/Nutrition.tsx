@@ -7,6 +7,8 @@ import {
   setIngredientMacros,
   deleteIngredientMacros,
   logMealToFoodLog,
+  MEAL_SLOTS,
+  type MealSlot,
   listIngredients,
   type FoodLogEntryData,
   type IngredientMacrosData,
@@ -113,7 +115,8 @@ export function Nutrition({ onAuthError }: Props) {
 
   // ── Re-log a planned meal ────────────────────────────────────────────────
   const [mealSourceDate, setMealSourceDate] = useState(() => localDateStr(new Date()));
-  const [mealLogCategory, setMealLogCategory] = useState("dinner");
+  const [mealLogCategory, setMealLogCategory] = useState("");
+  const [mealSourceSlot, setMealSourceSlot] = useState<MealSlot | "">("");
   const [loggingMeal, setLoggingMeal] = useState(false);
   const [mealLogResult, setMealLogResult] = useState<string | null>(null);
 
@@ -207,7 +210,11 @@ export function Nutrition({ onAuthError }: Props) {
     setMealLogResult(null);
     setError(null);
     try {
-      const result = await logMealToFoodLog(mealSourceDate, { log_date: date, meal_category: mealLogCategory });
+      const result = await logMealToFoodLog(mealSourceDate, {
+        log_date: date,
+        slot: mealSourceSlot || undefined,
+        meal_category: mealLogCategory.trim() || undefined,
+      });
       const logged = result.entries[0];
       let msg = logged ? `Logged "${logged.name}" — ${round1(logged.calories)} cal` : "Logged";
       if (result.missing_macros_for && result.missing_macros_for.length > 0) {
@@ -404,10 +411,18 @@ export function Nutrition({ onAuthError }: Props) {
                   onInput={e => setMealSourceDate((e.target as HTMLInputElement).value)}
                 />
               </label>
+              <select
+                aria-label="Which planned meal"
+                value={mealSourceSlot}
+                onChange={e => setMealSourceSlot((e.target as HTMLSelectElement).value as MealSlot | "")}
+              >
+                <option value="">Dinner or only meal</option>
+                {MEAL_SLOTS.map(s => <option key={s} value={s}>{s}</option>)}
+              </select>
               <input
                 type="text"
                 list="meal-category-options"
-                placeholder="Meal (e.g. dinner)"
+                placeholder="Log as (e.g. lunch)"
                 value={mealLogCategory}
                 onInput={e => setMealLogCategory((e.target as HTMLInputElement).value)}
               />

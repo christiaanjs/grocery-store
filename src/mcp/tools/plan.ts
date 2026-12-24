@@ -1,40 +1,42 @@
 // Judges a meal plan, saved or drafted, against nutrition targets and a budget.
-import type { MealEntry, MealIngredient, NutritionTotals, ToolDefinition, ToolResult } from "../../types.ts";
+import type {
+  MealEntry,
+  MealIngredient,
+  MealSlot,
+  NutrientRange,
+  NutritionTotals,
+  PlanEvaluation,
+  ToolDefinition,
+  ToolResult,
+} from "../../types.ts";
 import {
   getMealEntries,
+  listIngredientMacros,
   listIngredientProducts,
   listPantryItems,
-  listPreferences,
   loadIngredientNames,
   setPreference,
 } from "../../db/queries.ts";
 import { buildGroceryList } from "./grocery.ts";
-import { parseIngredients } from "./meals.ts";
+import { SLOT_ERROR, parseIngredients, parseSlot, unitError } from "./meals.ts";
+import { TARGETS_KEY, loadTargets } from "./targets.ts";
+import { isIsoDate } from "../../../types/dates.ts";
+import { MEAL_SLOTS } from "../../../types/shared.ts";
 import { computeMealNutrition, zeroTotals } from "./nutrition.ts";
 import { savedStore } from "./supermarket.ts";
 import { DEFAULT_PROVIDER_ID, PROVIDERS, getProvider } from "../../supermarkets/index.ts";
-import { estimatePurchase, usedCost } from "../../supermarkets/pricing.ts";
+import { estimatePurchase, pieceSize, usedCost } from "../../supermarkets/pricing.ts";
 import type { ProductDetail, SupermarketProvider } from "../../supermarkets/types.ts";
 
-const TARGETS_KEY = "nutrition_targets";
 const FIELDS = Object.keys(zeroTotals()) as (keyof NutritionTotals)[];
 const MAX_MEALS = 31;
 // One request per product; Workers cap requests per invocation.
 const MAX_PRICE_LOOKUPS = 40;
 const PRICE_LOOKUP_BATCH = 6;
 
-interface Range {
-  min?: number;
-  max?: number;
-}
-
-interface Targets {
-  per_day: Partial<Record<keyof NutritionTotals, Range>>;
-  budget_per_week?: number;
-}
-
 interface PlanMeal {
   date: string;
+  slot: MealSlot;
   name: string;
   ingredients: MealIngredient[];
   servings: number;
@@ -59,6 +61,7 @@ export const PLAN_TOOLS: ToolDefinition[] = [
           properties: Object.fromEntries(FIELDS.map((f) => [f, RANGE_SCHEMA])),
         },
         budget_per_week: { type: ["number", "null"], description: "Household grocery budget in dollars." },
+        servings: { type: ["number", "null"], description: "People a meal feeds unless the meal says otherwise." },
       },
     },
   },
@@ -76,6 +79,7 @@ export const PLAN_TOOLS: ToolDefinition[] = [
             type: "object",
             properties: {
               date: { type: "string", description: "ISO date." },
+              slot: { type: "string", enum: [...MEAL_SLOTS], description: "Defaults to dinner." },
               name: { type: "string" },
               ingredients: {
                 type: "array",
@@ -92,7 +96,7 @@ export const PLAN_TOOLS: ToolDefinition[] = [
         },
         date_from: { type: "string", description: "Saved plan: first date. Defaults to today." },
         date_to: { type: "string", description: "Saved plan: last date. Defaults to six days after date_from." },
-        servings: { type: "number", description: "People each meal feeds. Defaults to 1." },
+        servings: { type: "number", description: "People a meal feeds when it doesn't say. Defaults to the saved servings, else 1." },
         provider: { type: "string", enum: PROVIDERS.map((p) => p.id), description: "Supermarket chain to price with." },
       },
     },
@@ -112,17 +116,6 @@ const cents = (n: number) => Math.round(n * 100) / 100;
 const positive = (value: unknown): number | undefined =>
   typeof value === "number" && Number.isFinite(value) && value > 0 ? value : undefined;
 
-async function loadTargets(db: D1Database, householdId: string): Promise<Targets> {
-  const [preference] = await listPreferences(db, householdId, TARGETS_KEY);
-  if (!preference) return { per_day: {} };
-  try {
-    const parsed = JSON.parse(preference.value) as Partial<Targets>;
-    return { ...parsed, per_day: parsed.per_day ?? {} };
-  } catch {
-    return { per_day: {} }; // the preference can also be edited as free text
-  }
-}
-
 async function setTargets(args: Record<string, unknown>, db: D1Database, householdId: string): Promise<ToolResult> {
   const targets = await loadTargets(db, householdId);
   const perDay = args["per_day"];
@@ -135,7 +128,7 @@ async function setTargets(args: Record<string, unknown>, db: D1Database, househo
         continue;
       }
       const { min, max } = (value ?? {}) as Record<string, unknown>;
-      const range: Range = {
+      const range: NutrientRange = {
         ...(typeof min === "number" ? { min } : {}),
         ...(typeof max === "number" ? { max } : {}),
       };
@@ -148,6 +141,8 @@ async function setTargets(args: Record<string, unknown>, db: D1Database, househo
   }
   if (args["budget_per_week"] === null) delete targets.budget_per_week;
   else if (positive(args["budget_per_week"])) targets.budget_per_week = positive(args["budget_per_week"]);
+  if (args["servings"] === null) delete targets.servings;
+  else if (positive(args["servings"])) targets.servings = positive(args["servings"]);
   await setPreference(db, householdId, TARGETS_KEY, JSON.stringify(targets), "Used by meal_plan_evaluate");
   return json(targets);
 }
@@ -156,39 +151,46 @@ async function loadMeals(
   args: Record<string, unknown>,
   db: D1Database,
   householdId: string,
+  defaultServings: number,
 ): Promise<PlanMeal[] | string> {
-  const servings = positive(args["servings"]) ?? 1;
+  const servings = positive(args["servings"]) ?? defaultServings;
   if (Array.isArray(args["meals"])) {
     const meals: PlanMeal[] = [];
     for (const [i, raw] of (args["meals"] as unknown[]).entries()) {
       const meal = (typeof raw === "object" && raw !== null ? raw : {}) as Record<string, unknown>;
       const { date, name } = meal;
-      if (typeof date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(date) || typeof name !== "string") {
-        return `meals[${i}] needs a date (YYYY-MM-DD) and a name`;
-      }
+      if (!isIsoDate(date) || typeof name !== "string") return `meals[${i}] needs a date (YYYY-MM-DD) and a name`;
+      const slot = parseSlot(meal["slot"]);
+      if (slot === null) return `meals[${i}]: ${SLOT_ERROR}`;
+      const ingredients = parseIngredients(meal["ingredients"]);
+      const problem = unitError(ingredients);
+      if (problem) return `meals[${i}]: ${problem}`;
       meals.push({
         date,
+        slot: slot ?? "dinner",
         name,
-        ingredients: parseIngredients(meal["ingredients"]),
+        ingredients,
         servings: positive(meal["servings"]) ?? servings,
       });
     }
     return meals;
   }
-  const from = typeof args["date_from"] === "string" ? args["date_from"] : new Date().toISOString().slice(0, 10);
+  const from = args["date_from"] ?? new Date().toISOString().slice(0, 10);
+  if (!isIsoDate(from)) return "date_from must be an ISO date";
   let to = args["date_to"];
-  if (typeof to !== "string") {
+  if (to === undefined) {
     const end = new Date(`${from}T00:00:00Z`);
-    if (Number.isNaN(end.getTime())) return "date_from must be an ISO date";
     end.setUTCDate(end.getUTCDate() + 6);
     to = end.toISOString().slice(0, 10);
   }
-  const rows = await getMealEntries(db, householdId, from, to as string);
+  if (!isIsoDate(to)) return "date_to must be an ISO date";
+  const rows = await getMealEntries(db, householdId, from, to);
   return rows.map((row) => ({
     date: row.date,
+    slot: row.slot,
     name: row.name,
     ingredients: row.ingredients ? (JSON.parse(row.ingredients) as MealIngredient[]) : [],
-    servings,
+    servings: row.servings ?? servings,
   }));
 }
 
@@ -224,7 +226,7 @@ async function mealNutrition(db: D1Database, householdId: string, meal: PlanMeal
 }
 
 // "unknown" when the missing values could change the answer.
-function judge(value: number, { min, max }: Range, complete: boolean): "below" | "within" | "above" | "unknown" {
+function judge(value: number, { min, max }: NutrientRange, complete: boolean): "below" | "within" | "above" | "unknown" {
   if (max !== undefined && value > max) return "above";
   if (complete) return min !== undefined && value < min ? "below" : "within";
   return max === undefined && min !== undefined && value >= min ? "within" : "unknown";
@@ -238,18 +240,20 @@ async function evaluate(args: Record<string, unknown>, db: D1Database, household
   const provider = typeof providerId === "string" ? getProvider(providerId) : undefined;
   if (!provider) return fail(`Unknown provider — use one of: ${PROVIDERS.map((p) => p.id).join(", ")}`);
 
-  const meals = await loadMeals(args, db, householdId);
+  const targets = await loadTargets(db, householdId);
+  const meals = await loadMeals(args, db, householdId, targets.servings ?? 1);
   if (typeof meals === "string") return fail(meals);
   if (meals.length === 0) return fail("No meals to evaluate — pass meals, or a date range that has a saved plan");
   if (meals.length > MAX_MEALS) return fail(`At most ${MAX_MEALS} meals at a time`);
 
-  const [targets, pantry, links, store, known] = await Promise.all([
-    loadTargets(db, householdId),
+  const [pantry, links, store, known, profiles] = await Promise.all([
     listPantryItems(db, householdId),
     listIngredientProducts(db, householdId, provider.id),
     savedStore(db, householdId, provider),
     loadIngredientNames(db, householdId),
+    listIngredientMacros(db, householdId),
   ]);
+  const pieceFor = (ingredient: string) => pieceSize(known.pick(ingredient, profiles, (p) => p.name));
   // One entry per ingredient, however many names the plan uses for it.
   const names = [...new Map(meals.flatMap((m) => m.ingredients.map((i) => [known.key(i.name), known.display(i.name)]))).values()];
   const linkFor = (ingredient: string) => known.pick(ingredient, links, (l) => l.name)?.product_id;
@@ -269,7 +273,7 @@ async function evaluate(args: Record<string, unknown>, db: D1Database, household
     const uncosted: string[] = [];
     for (const ingredient of meal.ingredients) {
       const product = productFor(ingredient.name);
-      const used = product ? usedCost(ingredient, product) : undefined;
+      const used = product ? usedCost(ingredient, product, pieceFor(ingredient.name)) : undefined;
       if (used === undefined) uncosted.push(ingredient.name);
       else cost += used;
     }
@@ -278,7 +282,9 @@ async function evaluate(args: Record<string, unknown>, db: D1Database, household
 
   const dates = [...new Set(meals.map((m) => m.date))].sort();
   const days = dates.map((date) => {
-    const onDay = mealResults.filter((r) => r.meal.date === date);
+    const onDay = mealResults
+      .filter((r) => r.meal.date === date)
+      .sort((a, b) => MEAL_SLOTS.indexOf(a.meal.slot) - MEAL_SLOTS.indexOf(b.meal.slot));
     const totals = zeroTotals();
     for (const r of onDay) for (const f of FIELDS) totals[f] += r.nutrition.perServing[f];
     const incomplete = FIELDS.filter((f) => onDay.some((r) => r.nutrition.incomplete.includes(f)));
@@ -288,7 +294,7 @@ async function evaluate(args: Record<string, unknown>, db: D1Database, household
         return range ? [[f, judge(totals[f], range, !incomplete.includes(f))]] : [];
       }),
     );
-    return { date, meals: onDay.length, per_person: rounded(totals), incomplete, against_targets: against };
+    return { date, meals: onDay.length, slots: onDay.map((r) => r.meal.slot), per_person: rounded(totals), incomplete, against_targets: against };
   });
 
   // What has to be bought: the plan's ingredients, minus what the pantry has in stock.
@@ -296,9 +302,11 @@ async function evaluate(args: Record<string, unknown>, db: D1Database, household
     id: String(i),
     household_id: householdId,
     date: m.date,
+    slot: m.slot,
     name: m.name,
     ingredients: JSON.stringify(m.ingredients),
     steps: null,
+    servings: m.servings,
     created_at: 0,
   }));
   const list = buildGroceryList(entries, pantry, { includeKeepInStock: false, names: known });
@@ -307,7 +315,7 @@ async function evaluate(args: Record<string, unknown>, db: D1Database, household
   const notes: string[] = [];
   for (const item of list) {
     const product = productFor(item.name);
-    const purchase = product ? estimatePurchase(item, product) : undefined;
+    const purchase = product ? estimatePurchase(item, product, pieceFor(item.name)) : undefined;
     if (purchase?.cost === undefined) unpriced.push(item.name);
     else {
       total += purchase.cost;
@@ -319,11 +327,12 @@ async function evaluate(args: Record<string, unknown>, db: D1Database, household
     targets.budget_per_week === undefined ? undefined : cents(targets.budget_per_week * Math.max(1, spanDays / 7));
   const inPantry = new Set(pantry.filter((p) => p.in_stock === 1).map((p) => known.key(p.name)));
 
-  return json({
+  const result: PlanEvaluation = {
     targets,
     days,
     meals: mealResults.map((r) => ({
       date: r.meal.date,
+      slot: r.meal.slot,
       name: r.meal.name,
       servings: r.meal.servings,
       per_person: rounded(r.nutrition.perServing),
@@ -339,12 +348,13 @@ async function evaluate(args: Record<string, unknown>, db: D1Database, household
           notes,
           ...(budget === undefined
             ? {}
-            : { budget, against_budget: total > budget ? "over" : unpriced.length > 0 ? "unknown" : "within" }),
+            : { budget, against_budget: total > budget ? ("over" as const) : unpriced.length > 0 ? ("unknown" as const) : ("within" as const) }),
         }
       : { unavailable: `No ${provider.name} store selected` },
     to_link: names.filter((n) => !linkFor(n)),
     assumed_in_pantry: names.filter((n) => inPantry.has(known.key(n))),
-  });
+  };
+  return json(result);
 }
 
 export async function handlePlanTool(

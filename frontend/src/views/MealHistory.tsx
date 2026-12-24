@@ -22,7 +22,7 @@ function SearchResultCard({ result }: { result: MealSearchResult }) {
     <div class="meal-card">
       <div class="meal-card-header">
         <span class="meal-card-name">{result.name}</span>
-        <span class="meal-card-date">{result.date}</span>
+        <span class="meal-card-date">{result.date} · {result.slot}</span>
       </div>
       {fb && (
         <div class="meal-card-feedback">
@@ -40,12 +40,12 @@ function SearchResultCard({ result }: { result: MealSearchResult }) {
 }
 
 function SuggestionCard({ suggestion }: { suggestion: MealSuggestion }) {
-  const { name, date, rating, tags, ingredients_in_stock: inStock, ingredients_missing: missing } = suggestion;
+  const { name, date, slot, rating, tags, ingredients_in_stock: inStock, ingredients_missing: missing } = suggestion;
   return (
     <div class="meal-card">
       <div class="meal-card-header">
         <span class="meal-card-name">{name}</span>
-        <span class="meal-card-date">{date}</span>
+        <span class="meal-card-date">{date} · {slot}</span>
       </div>
       {rating !== undefined && <Stars rating={rating} />}
       {tags && tags.length > 0 && (
@@ -197,7 +197,7 @@ export function MealHistory({ onAuthError }: { onAuthError: (err: unknown) => vo
             <div class="history-results">
               {searchResults.length === 0
                 ? <p class="history-empty">No meals found.</p>
-                : searchResults.map((r) => <SearchResultCard key={r.date} result={r} />)
+                : searchResults.map((r) => <SearchResultCard key={`${r.date}|${r.slot}`} result={r} />)
               }
             </div>
           )}
@@ -232,7 +232,7 @@ export function MealHistory({ onAuthError }: { onAuthError: (err: unknown) => vo
             <div class="history-results">
               {suggestions.length === 0
                 ? <p class="history-empty">No suggestions found. Make sure you have items marked in stock in your pantry.</p>
-                : suggestions.map((s) => <SuggestionCard key={s.date} suggestion={s} />)
+                : suggestions.map((s) => <SuggestionCard key={`${s.date}|${s.slot}`} suggestion={s} />)
               }
             </div>
           )}

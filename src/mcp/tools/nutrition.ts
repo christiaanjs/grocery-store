@@ -5,10 +5,14 @@ import {
   deleteIngredientMacros,
   getFoodLogEntries,
   getIngredientMacrosByName,
-  getMealEntries,
+  getMealEntry,
   listIngredientMacros,
   upsertIngredientMacros,
 } from "../../db/queries.ts";
+import { resolveMealKey } from "./meals.ts";
+import { loadTargets } from "./targets.ts";
+import { isIsoDate } from "../../../types/dates.ts";
+import { MEAL_SLOTS } from "../../../types/shared.ts";
 import { convertQuantity } from "../../../types/units.ts";
 
 function currentWeekStart(): string {
@@ -386,7 +390,16 @@ export const NUTRITION_TOOLS: ToolDefinition[] = [
       properties: {
         date: { type: "string", description: "ISO date of the planned/saved meal to source ingredients from (e.g. '2026-05-07')." },
         log_date: { type: "string", description: "ISO date to log the meal against. Defaults to the same date as `date`." },
-        meal_category: { type: "string", description: "e.g. 'breakfast', 'lunch', 'dinner', 'snack'. Defaults to 'dinner'." },
+        meal_category: { type: "string", description: "e.g. 'breakfast', 'lunch', 'dinner', 'snack'. Defaults to the meal's slot." },
+        slot: {
+          type: "string",
+          enum: [...MEAL_SLOTS],
+          description: "Which meal of the day. Defaults to the day's only meal, else dinner.",
+        },
+        portions: {
+          type: "number",
+          description: "Servings this person ate, default 1. The recipe's totals are divided by the meal's servings.",
+        },
       },
       required: ["date"],
     },
@@ -473,8 +486,8 @@ export async function handleNutritionTool(
     }
 
     case "food_log_add": {
-      if (typeof args["date"] !== "string") {
-        return { content: [{ type: "text", text: "date is required" }], isError: true };
+      if (!isIsoDate(args["date"])) {
+        return { content: [{ type: "text", text: "date is required, as a real date written YYYY-MM-DD" }], isError: true };
       }
       if (!Array.isArray(args["entries"]) || args["entries"].length === 0) {
         return { content: [{ type: "text", text: "entries must be a non-empty array" }], isError: true };
@@ -563,11 +576,12 @@ export async function handleNutritionTool(
       if (typeof args["date"] !== "string") {
         return { content: [{ type: "text", text: "date is required" }], isError: true };
       }
-      const meals = await getMealEntries(db, householdId, args["date"], args["date"]);
-      if (meals.length === 0) {
-        return { content: [{ type: "text", text: `No planned meal found for ${args["date"]}` }], isError: true };
+      const key = await resolveMealKey(db, householdId, args["date"], args["slot"]);
+      if (typeof key === "string") return { content: [{ type: "text", text: key }], isError: true };
+      const meal = await getMealEntry(db, householdId, key);
+      if (!meal) {
+        return { content: [{ type: "text", text: `No planned ${key.slot} found for ${key.date}` }], isError: true };
       }
-      const meal = meals[0]!;
       const ingredients: MealIngredient[] = meal.ingredients ? JSON.parse(meal.ingredients) : [];
       if (ingredients.length === 0) {
         return {
@@ -590,22 +604,34 @@ export async function handleNutritionTool(
         };
       }
 
-      const logDate = typeof args["log_date"] === "string" ? args["log_date"] : meal.date;
+      const logDate = args["log_date"] ?? meal.date;
+      if (!isIsoDate(logDate)) {
+        return { content: [{ type: "text", text: "log_date must be a real date written YYYY-MM-DD" }], isError: true };
+      }
       const mealCategory = typeof args["meal_category"] === "string" && args["meal_category"].trim() !== ""
         ? args["meal_category"]
-        : "dinner";
+        : meal.slot;
+      const portions = args["portions"] ?? 1;
+      if (typeof portions !== "number" || !(portions > 0)) {
+        return { content: [{ type: "text", text: "portions must be a positive number" }], isError: true };
+      }
+      // The recipe is for several people; only this person's share is logged.
+      const servings = meal.servings ?? (await loadTargets(db, householdId)).servings;
+      const share = portions / (servings ?? 1);
 
       const saved = await addFoodLogEntries(db, householdId, [{
         date: logDate,
         mealCategory,
         name: meal.name,
-        calories: totals.calories,
-        proteinG: found.has("protein_g") ? totals.protein_g : null,
-        carbsG: found.has("carbs_g") ? totals.carbs_g : null,
-        fatG: found.has("fat_g") ? totals.fat_g : null,
-        fiberG: found.has("fiber_g") ? totals.fiber_g : null,
-        saturatedFatG: found.has("saturated_fat_g") ? totals.saturated_fat_g : null,
-        sodiumMg: found.has("sodium_mg") ? totals.sodium_mg : null,
+        quantity: portions,
+        unit: "serving",
+        calories: totals.calories * share,
+        proteinG: found.has("protein_g") ? totals.protein_g * share : null,
+        carbsG: found.has("carbs_g") ? totals.carbs_g * share : null,
+        fatG: found.has("fat_g") ? totals.fat_g * share : null,
+        fiberG: found.has("fiber_g") ? totals.fiber_g * share : null,
+        saturatedFatG: found.has("saturated_fat_g") ? totals.saturated_fat_g * share : null,
+        sodiumMg: found.has("sodium_mg") ? totals.sodium_mg * share : null,
         missingIngredients: missing,
         partialFields: partial,
       }]);
@@ -613,6 +639,9 @@ export async function handleNutritionTool(
       const entries = saved.map(toEntryData);
       const result: Record<string, unknown> = { date: logDate, ...summarise(entries) };
       if (missing.length > 0) result["missing_macros_for"] = missing;
+      result["portion"] = servings === undefined
+        ? "No servings saved for this meal, so the whole recipe counted as one serving — set servings with meal_plan_set if it feeds more"
+        : `${portions} of ${servings} servings`;
 
       return { content: [{ type: "text", text: JSON.stringify(result, null, 2) }] };
     }

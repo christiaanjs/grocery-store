@@ -1,3 +1,5 @@
+import type { MealSlot } from "../types/shared.ts";
+
 export type {
   User,
   Household,
@@ -7,6 +9,10 @@ export type {
   IngredientMacrosData,
   FoodLogEntryData,
   NutritionTotals,
+  MealSlot,
+  PlanTargets,
+  PlanEvaluation,
+  NutrientRange,
 } from "../types/shared.ts";
 
 // Maps directly to the meal_entries D1 row — ingredients/steps are raw JSON strings.
@@ -14,9 +20,11 @@ export interface MealEntry {
   id: string;
   household_id: string;
   date: string;
+  slot: MealSlot;
   name: string;
   ingredients: string | null;
   steps: string | null;
+  servings: number | null;
   created_at: number;
 }
 
@@ -105,6 +113,7 @@ export interface MealFeedback {
   id: string;
   household_id: string;
   date: string;
+  slot: MealSlot;
   rating: number | null;
   notes: string | null;
   tags: string | null;          // JSON-encoded string[]

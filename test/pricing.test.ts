@@ -5,7 +5,7 @@ describe("parsePackSize", () => {
   it("reads the common formats", () => {
     expect(parsePackSize("800g")).toEqual({ kind: "g", value: 800 });
     expect(parsePackSize("1.5l")).toEqual({ kind: "ml", value: 1500 });
-    expect(parsePackSize("6 x 330ml")).toEqual({ kind: "ml", value: 1980 });
+    expect(parsePackSize("6 x 330ml")).toEqual({ kind: "ml", value: 1980, pieces: 6 });
     expect(parsePackSize("18pk")).toEqual({ kind: "count", value: 18 });
     expect(parsePackSize("ea")).toEqual({ kind: "count", value: 1 });
     expect(parsePackSize("40 sheets")).toBeNull();
@@ -34,5 +34,23 @@ describe("estimatePurchase", () => {
     expect(estimatePurchase({ quantity: 750, unit: "g" }, loose)).toEqual({ kg: 0.75, cost: 7.5 });
     expect(estimatePurchase({ quantity: 3 }, loose)).toEqual({ kg: 0.6, cost: 6 });
     expect(estimatePurchase({}, loose).cost).toBeUndefined();
+  });
+});
+
+describe("counting pieces against packs sold by size", () => {
+  const wraps = { soldBy: "each" as const, price: 5, size: "8 x 40g" };
+
+  it("uses the count in a multipack", () => {
+    expect(estimatePurchase({ quantity: 10, unit: "count" }, wraps)).toEqual({ packs: 2, cost: 10 });
+  });
+
+  it("uses the ingredient's piece size otherwise", () => {
+    const bag = { soldBy: "each" as const, price: 4, size: "500g" };
+    expect(estimatePurchase({ quantity: 6 }, bag, { kind: "g", value: 100 })).toEqual({ packs: 2, cost: 8 });
+    expect(estimatePurchase({ quantity: 6 }, bag).note).toContain("assumed one");
+  });
+
+  it("takes a can as a pack", () => {
+    expect(estimatePurchase({ quantity: 3, unit: "can" }, { soldBy: "each", price: 2, size: "400g" })).toEqual({ packs: 3, cost: 6 });
   });
 });

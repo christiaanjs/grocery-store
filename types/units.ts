@@ -1,5 +1,6 @@
-// Exact metric conversions only — no cross-family (mass<->volume) or imperial
-// approximations, since those would silently produce wrong nutrition numbers.
+// Exact conversions within a family only — no mass<->volume or imperial approximations,
+// since those would silently produce wrong nutrition numbers. Spoons and cups are the
+// NZ metric ones.
 const MASS_TO_GRAMS: Record<string, number> = {
   g: 1, gram: 1, grams: 1,
   kg: 1000, kilogram: 1000, kilograms: 1000,
@@ -8,8 +9,40 @@ const MASS_TO_GRAMS: Record<string, number> = {
 const VOLUME_TO_ML: Record<string, number> = {
   ml: 1, millilitre: 1, millilitres: 1, milliliter: 1, milliliters: 1,
   l: 1000, litre: 1000, litres: 1000, liter: 1000, liters: 1000,
+  tsp: 5, teaspoon: 5, teaspoons: 5,
+  tbsp: 15, tablespoon: 15, tablespoons: 15,
+  cup: 250, cups: 250,
 };
-const COUNT_UNITS = new Set(["count", "ea", "each", "x", "piece", "pieces", "pc", "pcs"]);
+// One piece of the ingredient.
+const COUNT_UNITS = new Set([
+  "count", "ea", "each", "x", "piece", "pieces", "pc", "pcs", "clove", "cloves", "slice", "slices",
+  "sprig", "sprigs", "leaf", "leaves", "head", "heads", "stalk", "stalks", "sheet", "sheets",
+]);
+// One container as bought, which is not one piece: a can of chickpeas, a pack of tortillas.
+const PACK_UNITS = new Set(["can", "cans", "tin", "tins", "pack", "packs", "packet", "packets", "pk", "bunch", "bunches",
+  "jar", "jars", "bag", "bags", "punnet", "punnets", "block", "blocks", "bottle", "bottles",
+  "box", "boxes", "tub", "tubs", "loaf", "loaves",
+]);
+
+export const UNIT_HINT =
+  "use g, kg, ml, l, tsp, tbsp, cup, count, clove, slice, sprig, can, jar, pack, bag or bunch, or leave out the unit and quantity";
+
+export interface BaseAmount {
+  kind: "g" | "ml" | "count" | "pack";
+  value: number;
+  factor: number; // base units in one of the given unit
+}
+
+/** An amount in its family's base unit, or null for a unit that isn't recognised. */
+export function toBaseAmount(quantity: number, unit: string | null | undefined): BaseAmount | null {
+  const u = (unit ?? "").trim().toLowerCase();
+  if (u in MASS_TO_GRAMS) return { kind: "g", value: quantity * MASS_TO_GRAMS[u]!, factor: MASS_TO_GRAMS[u]! };
+  if (u in VOLUME_TO_ML) return { kind: "ml", value: quantity * VOLUME_TO_ML[u]!, factor: VOLUME_TO_ML[u]! };
+  if (u === "" || COUNT_UNITS.has(u)) return { kind: "count", value: quantity, factor: 1 };
+  return PACK_UNITS.has(u) ? { kind: "pack", value: quantity, factor: 1 } : null;
+}
+
+export const isKnownUnit = (unit: string) => toBaseAmount(1, unit) !== null;
 
 function metric(quantity: number, from: string, to: string): number | null {
   for (const family of [MASS_TO_GRAMS, VOLUME_TO_ML]) {
