@@ -12,10 +12,10 @@ import {
   upsertIngredientMacros,
 } from "../../db/queries.ts";
 import { GROCERY_RANGE_SCHEMA, loadGroceryList } from "./grocery.ts";
-import { lookupProducts, type Defer } from "../../supermarkets/price-cache.ts";
+import { lookupProducts, type PriceOptions } from "../../supermarkets/price-cache.ts";
 import { estimatePurchase, parsePackSize, pieceSize, type Amount } from "../../supermarkets/pricing.ts";
 import { DEFAULT_PROVIDER_ID, PROVIDERS, getProvider } from "../../supermarkets/index.ts";
-import type { NutritionPanel, Pricing, ProductDetail, ProductSummary, SupermarketProvider } from "../../supermarkets/types.ts";
+import type { NutritionPanel, PricedProduct, Pricing, ProductDetail, ProductSummary, SupermarketProvider } from "../../supermarkets/types.ts";
 import type { GroceryItem, GroceryPricing, PricedGroceryItem } from "../../../types/shared.ts";
 
 const DEFAULT_RESULTS = 10;
@@ -248,14 +248,14 @@ async function savePanel(
 
 // The size of one piece: listed for weighed goods, else read off a multipack
 // ("15 x 43g", or "6pk" whose servings add up to the pack's weight).
-export function productPiece(product: ProductDetail): { unitSize?: number; unitSizeUnit?: "g" | "ml" } {
+export function productPiece(product: PricedProduct): { unitSize?: number; unitSizeUnit?: "g" | "ml" } {
   if (product.averageUnitGrams) return { unitSize: product.averageUnitGrams, unitSizeUnit: "g" };
   const pack = product.size ? parsePackSize(product.size) : null;
   if (!pack) return {};
   if (pack.pieces && (pack.kind === "g" || pack.kind === "ml")) {
     return { unitSize: Math.round((pack.value / pack.pieces) * 10) / 10, unitSizeUnit: pack.kind };
   }
-  const serving = product.nutrition.per_serving;
+  const serving = product.nutrition?.per_serving;
   if (pack.kind !== "count" || pack.value < 2 || !product.servingsPerPack || !serving) return {};
   const size = Math.round(((product.servingsPerPack * serving.serving_size) / pack.value) * 10) / 10;
   return size > 0 ? { unitSize: size, unitSizeUnit: serving.serving_unit } : {};
@@ -364,7 +364,7 @@ async function priceGroceryList(
   householdId: string,
   provider: SupermarketProvider,
   store: { id: string; name: string | undefined },
-  defer?: Defer,
+  options?: PriceOptions,
 ): Promise<ToolResult> {
   const [list, links, names, profiles] = await Promise.all([
     loadGroceryList(args, db, householdId),
@@ -385,7 +385,7 @@ async function priceGroceryList(
     provider,
     store.id,
     [...linkFor.values()].map((link) => link.product_id),
-    defer,
+    options,
   );
   for (const [item, link] of linkFor) {
     const linked = { product_id: link.product_id, label: link.label, url: provider.productUrl(link.product_id) };
@@ -420,7 +420,7 @@ async function dispatch(
   args: Record<string, unknown>,
   db: D1Database,
   householdId: string,
-  defer?: Defer,
+  options?: PriceOptions,
 ): Promise<ToolResult> {
   const providerId = args["provider"] ?? DEFAULT_PROVIDER_ID;
   const provider = typeof providerId === "string" ? getProvider(providerId) : undefined;
@@ -458,7 +458,7 @@ async function dispatch(
   }
   const storeId = store.id;
 
-  if (name === "grocery_list_price") return priceGroceryList(args, db, householdId, provider, store, defer);
+  if (name === "grocery_list_price") return priceGroceryList(args, db, householdId, provider, store, options);
 
   if (name === "supermarket_product_search") {
     const query = typeof args["query"] === "string" ? args["query"].trim() : "";
@@ -516,10 +516,10 @@ export async function handleSupermarketTool(
   args: Record<string, unknown>,
   db: D1Database,
   householdId: string,
-  defer?: Defer,
+  options?: PriceOptions,
 ): Promise<ToolResult> {
   try {
-    return await dispatch(name, args, db, householdId, defer);
+    return await dispatch(name, args, db, householdId, options);
   } catch (error) {
     console.error("Supermarket tool failed", { tool: name, error });
     return fail(error instanceof Error ? error.message : String(error));

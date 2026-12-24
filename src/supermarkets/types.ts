@@ -50,17 +50,23 @@ export interface Nutrition {
   per_serving: NutritionPanel | null;
 }
 
-export interface ProductDetail extends Pricing {
+/** What pricing needs to know about a product. */
+export interface PricedProduct extends Pricing {
   productId: string;
   name?: string;
   brand?: string;
   size?: string;
   /** Typical weight of one piece, for products sold by weight. */
   averageUnitGrams?: number;
+  servingsPerPack?: number;
+  // Only from a product detail request.
+  nutrition?: Nutrition;
+}
+
+export interface ProductDetail extends PricedProduct {
   barcode?: string;
   ingredients: string | null;
   allergens: string | null;
-  servingsPerPack?: number;
   nutrition: Nutrition;
 }
 
@@ -89,4 +95,6 @@ export interface SupermarketProvider {
     opts: SearchOptions,
   ): Promise<{ products: ProductSummary[]; totalMatches: number }>;
   getProduct(storeId: string, productId: string): Promise<ProductDetail>;
+  /** Prices for several products in one request. Unknown ids are left out. */
+  getPrices?(storeId: string, productIds: string[]): Promise<PricedProduct[]>;
 }

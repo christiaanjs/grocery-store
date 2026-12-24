@@ -100,9 +100,9 @@ async function dispatch(req: McpRequest, env: Env, userId: string, defer: Defer)
 
       let toolResult: ToolResult;
       if (isIngredientTool) {
-        toolResult = await handleIngredientTool(params.name, args, env.DB, householdId, defer);
+        toolResult = await handleIngredientTool(params.name, args, env.DB, householdId, { defer, batch: env.PRICE_BATCH_LOOKUP !== "false" });
       } else if (isPlanTool) {
-        toolResult = await handlePlanTool(params.name, args, env.DB, householdId, defer);
+        toolResult = await handlePlanTool(params.name, args, env.DB, householdId, { defer, batch: env.PRICE_BATCH_LOOKUP !== "false" });
       } else if (isPantryTool) {
         toolResult = await handlePantryTool(params.name, args, env.DB, householdId);
       } else if (isMealTool) {
@@ -114,7 +114,7 @@ async function dispatch(req: McpRequest, env: Env, userId: string, defer: Defer)
       } else if (isGroceryTool) {
         toolResult = await handleGroceryTool(params.name, args, env.DB, householdId);
       } else if (isSupermarketTool) {
-        toolResult = await handleSupermarketTool(params.name, args, env.DB, householdId, defer);
+        toolResult = await handleSupermarketTool(params.name, args, env.DB, householdId, { defer, batch: env.PRICE_BATCH_LOOKUP !== "false" });
       } else {
         toolResult = await handleNutritionTool(params.name, args, env.DB, householdId);
       }

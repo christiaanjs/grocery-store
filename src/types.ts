@@ -46,6 +46,8 @@ export interface Env {
   ALLOWED_ORIGIN: string;
   ALLOW_ORIGIN_SUBDOMAINS: string;
   DEFAULT_OAUTH_PROVIDER?: string;
+  // "false" prices products one request at a time instead of in one batch.
+  PRICE_BATCH_LOOKUP?: string;
 }
 
 export interface Preference {

@@ -1,6 +1,7 @@
+import type { ProductDetail } from "../../supermarkets/types.ts";
 // The single view of an ingredient: its names, pantry entry, nutrition and product.
 import type { ToolDefinition, ToolResult } from "../../types.ts";
-import { lookupProducts, type Defer } from "../../supermarkets/price-cache.ts";
+import { lookupProducts, type PriceOptions } from "../../supermarkets/price-cache.ts";
 import {
   getIngredientMacrosByName,
   listIngredientMacros,
@@ -107,7 +108,7 @@ async function getIngredient(
   args: Record<string, unknown>,
   db: D1Database,
   householdId: string,
-  defer?: Defer,
+  options?: PriceOptions,
 ): Promise<ToolResult> {
   const asked = typeof args["name"] === "string" ? args["name"].trim() : "";
   if (asked === "") return fail("name is required");
@@ -130,12 +131,15 @@ async function getIngredient(
     if (!store) {
       priceNote = `No ${provider.name} store selected`;
     } else {
-      const hit = (await lookupProducts(db, provider, store.id, [link.product_id], defer)).found.get(link.product_id);
+      const hit = (await lookupProducts(db, provider, store.id, [link.product_id], options)).found.get(link.product_id);
       if (hit) {
         Object.assign(product, {
           size: hit.product.size,
           store: store.name,
-          has_nutrition: usablePanel(hit.product) !== null,
+          // A batch price lookup doesn't say whether there is a panel.
+          ...(hit.product.nutrition
+            ? { has_nutrition: usablePanel({ ...hit.product, nutrition: hit.product.nutrition } as ProductDetail) !== null }
+            : {}),
           ...toPriceFields(hit.product),
         });
         if (hit.asOf) priceNote = `Price from ${hit.asOf.slice(0, 10)}`;
@@ -163,10 +167,10 @@ export async function handleIngredientTool(
   args: Record<string, unknown>,
   db: D1Database,
   householdId: string,
-  defer?: Defer,
+  options?: PriceOptions,
 ): Promise<ToolResult> {
   if (name === "ingredient_list") return listIngredients(db, householdId);
-  if (name === "ingredient_get") return getIngredient(args, db, householdId, defer);
+  if (name === "ingredient_get") return getIngredient(args, db, householdId, options);
 
   const aliases = strings(args["aliases"]);
   if (aliases.length === 0) return fail("aliases must be a non-empty array of names");

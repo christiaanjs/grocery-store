@@ -82,12 +82,29 @@ const PRODUCTS: Record<string, unknown> = {
 
 let outage = false;
 let outageCalls = 0;
+let batchCalls = 0;
+
+// The batch lookup answers in the search shape.
+function batchProduct(id: string) {
+  if (id.startsWith("90") || id.startsWith("91")) {
+    return { productId: id, name: "Outage item", displayName: "ea", singlePrice: { price: 100 } };
+  }
+  const p = PRODUCTS[id] as
+    | { price?: number; promotionList?: { rewardType: string; cardDependencyFlag?: boolean; promotionRewards: { rewardValue: number }[] }[] }
+    | undefined;
+  if (!p) return undefined;
+  return {
+    ...p,
+    singlePrice: { price: p.price },
+    promotions: (p.promotionList ?? []).map((promo) => ({ ...promo, rewardValue: promo.promotionRewards[0]!.rewardValue })),
+  };
+}
 
 beforeAll(() => {
   // Writing a meal embeds it, and these bindings have no local implementation.
   vi.spyOn(env.AI!, "run").mockResolvedValue({ shape: [1, 768], data: [new Array(768).fill(0)] } as never);
   vi.spyOn(env.MEAL_EMBEDDINGS!, "upsert").mockResolvedValue({ mutationId: "mock" } as never);
-  vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
     const url = String(input instanceof Request ? input.url : input);
     if (url.endsWith("/api/user/get-current-user")) {
       return Response.json({ access_token: "guest", expires_time: new Date(Date.now() + 1_800_000).toISOString() });
@@ -100,6 +117,15 @@ beforeAll(() => {
         totalHits: 1,
         products: [{ productId: "5223553-EA-000", name: "Greek Yoghurt", singlePrice: { price: 969 } }],
       });
+    }
+    if (url.endsWith("/decorateProducts")) {
+      batchCalls++;
+      const { productIds } = JSON.parse(String(init?.body)) as { productIds: string[] };
+      if (outage && productIds.some((id) => id.startsWith("90") || id.startsWith("91"))) {
+        outageCalls++;
+        return new Response("unavailable", { status: 503 });
+      }
+      return Response.json({ products: productIds.flatMap((id) => batchProduct(id) ?? []) });
     }
     const productId = url.split("/product/")[1] ?? "";
     if (productId.startsWith("90") || productId.startsWith("91")) {
@@ -227,7 +253,26 @@ describe("supermarket tools", () => {
     expect(result.text).toContain("sold by weight");
   });
 
-  it("stops asking for prices once a whole batch fails", async () => {
+  it("prices a whole list in one request unless PRICE_BATCH_LOOKUP is false", async () => {
+    const date = "2027-05-03";
+    const names = Array.from({ length: 13 }, (_, i) => `batched ${i}`);
+    for (const [i, name] of names.entries()) {
+      await data("supermarket_product_link", { name, product_id: `91${String(i + 100).padStart(5, "0")}-EA-000` });
+    }
+    await data("meal_plan_set", { meals: [{ date, name: "batch", ingredients: names.map((name) => ({ name })) }] });
+    await env.DB.exec("DELETE FROM product_cache");
+    batchCalls = 0;
+    const list = await data<{ priced: number }>("grocery_list_price", {
+      date_from: date,
+      date_to: date,
+      include_keep_in_stock: false,
+    });
+    expect(list.priced).toBe(13);
+    expect(batchCalls).toBe(1);
+  });
+
+  it("stops asking for prices once a whole batch of single requests fails", async () => {
+    env.PRICE_BATCH_LOOKUP = "false";
     const date = "2027-05-01";
     const names = Array.from({ length: 13 }, (_, i) => `outage ${i}`);
     for (const [i, name] of names.entries()) {
@@ -248,6 +293,7 @@ describe("supermarket tools", () => {
     await data("meal_plan_evaluate", { date_from: date, date_to: date });
     expect(outageCalls).toBe(6);
     outage = false;
+    env.PRICE_BATCH_LOOKUP = "true";
   });
 
   it("reuses a price for a day, then shows it dated while fetching a new one", async () => {

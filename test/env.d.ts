@@ -13,6 +13,7 @@ declare namespace Cloudflare {
     GOOGLE_CLIENT_ID: string;
     GOOGLE_CLIENT_SECRET: string;
     INTEGRATION_SECRET: string;
+    PRICE_BATCH_LOOKUP?: string;
     TEST_MIGRATIONS: import("cloudflare:test").D1Migration[];
   }
 }

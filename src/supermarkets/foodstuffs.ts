@@ -5,7 +5,8 @@
 // (trundler shells out to curl for it, which a Worker can't do).
 
 import { parseNutrition } from "./foodstuffs-nutrition.ts";
-import type { Pricing, ProductDetail, ProductSummary, SearchOptions, Store, SupermarketProvider } from "./types.ts";
+import type { Pricing, PricedProduct,
+  ProductDetail, ProductSummary, SearchOptions, Store, SupermarketProvider } from "./types.ts";
 import { rankByRelevance } from "./rank.ts";
 
 const TIMEOUT_MS = 10_000;
@@ -62,6 +63,7 @@ export interface NwSearchProduct {
     comparativePrice?: { pricePerUnit?: number; measureDescription?: string };
   };
   promotions?: NwPromotion[];
+  variableWeight?: { averageWeight?: number; unitOfMeasure?: string }; // batch lookup only
 }
 
 export interface NwNutrient {
@@ -236,6 +238,23 @@ export class FoodstuffsProvider implements SupermarketProvider {
       servingsPerPack: p.nutritionalInfo?.noServesPerPack,
       nutrition: parseNutrition(p),
     };
+  }
+
+  async getPrices(storeId: string, productIds: string[]): Promise<PricedProduct[]> {
+    const res = await this.apiFetch<{ products?: NwSearchProduct[] }>(`/store/${storeId}/decorateProducts`, {
+      productIds,
+    });
+    return (res.products ?? []).map((p) => {
+      const { averageWeight, unitOfMeasure } = p.variableWeight ?? {};
+      return {
+        ...toPricing(p.singlePrice?.price, p.saleType, p.promotions),
+        productId: p.productId,
+        name: p.name,
+        brand: p.brand,
+        size: p.displayName,
+        averageUnitGrams: unitOfMeasure === "g" ? averageWeight : undefined,
+      };
+    });
   }
 
   private headers(): Record<string, string> {
