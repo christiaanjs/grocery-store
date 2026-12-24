@@ -297,4 +297,59 @@ describe("supermarket tools", () => {
     expect((await call("plan_targets_set", { per_day: { sugar: { max: 1 } } })).isError).toBe(true);
     expect((await call("plan_targets_set", { per_day: { calories: { min: 2, max: 1 } } })).isError).toBe(true);
   });
+
+  it("treats merged names as one ingredient everywhere, and can undo it", async () => {
+    await data("pantry_update", { name: "Alias Yoghurt", in_stock: false });
+    await data("meal_plan_set", {
+      meals: [{
+        date: "2031-04-01",
+        name: "Two spellings",
+        ingredients: [
+          { name: "alias yogurt", quantity: 400, unit: "g" },
+          { name: "Alias Yoghurt", quantity: 400, unit: "g" },
+        ],
+      }],
+    });
+    const linked = await data<{ nutrition: string }>("supermarket_product_link", {
+      name: "alias yogurt",
+      product_id: "5223553-EA-000",
+    });
+    expect(linked.nutrition).toBe("imported");
+
+    const listed = await data<{ possible_duplicates: string[][] }>("ingredient_list", {});
+    expect(listed.possible_duplicates).toContainEqual(["Alias Yoghurt", "alias yogurt"]);
+
+    await data("ingredient_merge", { name: "Alias Yoghurt", aliases: ["alias yogurt"] });
+    const merged = await data("ingredient_get", { name: "ALIAS YOGURT" });
+    expect(merged).toMatchObject({
+      name: "Alias Yoghurt",
+      aliases: ["alias yogurt"],
+      pantry: [{ name: "Alias Yoghurt", in_stock: false }],
+      product: { product_id: "5223553-EA-000", price: 7.5 },
+    });
+    expect((merged as { nutrition: { source_ref: string } }).nutrition.source_ref).toBe("5223553-EA-000");
+
+    const range = { date_from: "2031-04-01", date_to: "2031-04-01", include_keep_in_stock: false };
+    const priced = await data<{ items: unknown[]; total: number }>("grocery_list_price", range);
+    expect(priced.items).toMatchObject([{ name: "Alias Yoghurt", quantity: 800, cost: 7.5 }]);
+
+    // Writing under the other name updates the same pantry item.
+    await data("pantry_update", { name: "alias yogurt", in_stock: true });
+    expect(await data("grocery_list", range)).toEqual([]);
+
+    await data("ingredient_unmerge", { aliases: ["alias yogurt"] });
+    expect(await data("ingredient_get", { name: "Alias Yoghurt" })).toMatchObject({ nutrition: null, product: null });
+  });
+
+  it("keeps nutrition with a renamed pantry item", async () => {
+    await data("pantry_update", { name: "rename me" });
+    await data("ingredient_macros_set", { name: "rename me", calories: 10 });
+    await data("pantry_rename", { name: "rename me", new_name: "renamed" });
+    expect(await data("ingredient_get", { name: "renamed" })).toMatchObject({
+      pantry: [{ name: "renamed" }],
+      nutrition: { calories: 10 },
+    });
+    await data("pantry_update", { name: "taken" });
+    expect((await call("pantry_rename", { name: "renamed", new_name: "taken" })).isError).toBe(true);
+  });
 });

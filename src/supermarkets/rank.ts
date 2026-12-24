@@ -4,7 +4,7 @@ import type { ProductSummary } from "./types.ts";
 
 const BABY_WORDS = new Set(["baby", "toddler", "infant", "formula", "kid"]);
 
-function words(text: string): string[] {
+export function words(text: string): string[] {
   return text
     .toLowerCase()
     .split(/[^a-z0-9]+/)

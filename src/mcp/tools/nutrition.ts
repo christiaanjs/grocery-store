@@ -64,7 +64,7 @@ function toEntryData(row: FoodLogEntry): FoodLogEntryData {
   };
 }
 
-function toMacrosData(row: IngredientMacros): IngredientMacrosData {
+export function toMacrosData(row: IngredientMacros): IngredientMacrosData {
   return {
     name: row.name,
     serving_size: row.serving_size,

@@ -1,5 +1,14 @@
 import type { ToolDefinition, ToolResult } from "../../types.ts";
-import { deletePantryItem, listPantryCategories, listPantryItems, markPantryItemsOut, upsertPantryItem } from "../../db/queries.ts";
+import {
+  deletePantryItem,
+  listPantryCategories,
+  listPantryItems,
+  markPantryItemsOut,
+  mergeIngredientNames,
+  renamePantryItem,
+  upsertPantryItem,
+} from "../../db/queries.ts";
+import { nameKey } from "../../ingredients.ts";
 
 export const PANTRY_TOOLS: ToolDefinition[] = [
   {
@@ -45,6 +54,15 @@ export const PANTRY_TOOLS: ToolDefinition[] = [
         },
       },
       required: ["names"],
+    },
+  },
+  {
+    name: "pantry_rename",
+    description: "Rename a pantry item. The old name keeps working, so its nutrition and linked product stay with it.",
+    inputSchema: {
+      type: "object",
+      properties: { name: { type: "string" }, new_name: { type: "string" } },
+      required: ["name", "new_name"],
     },
   },
   {
@@ -129,6 +147,22 @@ export async function handlePantryTool(
       const names = (args["names"] as unknown[]).filter((n): n is string => typeof n === "string");
       const count = await markPantryItemsOut(db, householdId, names);
       return { content: [{ type: "text", text: JSON.stringify({ marked_out: count }) }] };
+    }
+
+    case "pantry_rename": {
+      const oldName = typeof args["name"] === "string" ? args["name"].trim() : "";
+      const newName = typeof args["new_name"] === "string" ? args["new_name"].trim() : "";
+      if (oldName === "" || newName === "") {
+        return { content: [{ type: "text", text: "name and new_name are required" }], isError: true };
+      }
+      if (!(await renamePantryItem(db, householdId, oldName, newName))) {
+        return {
+          content: [{ type: "text", text: `Couldn't rename: no "${oldName}", or "${newName}" already exists` }],
+          isError: true,
+        };
+      }
+      if (nameKey(oldName) !== nameKey(newName)) await mergeIngredientNames(db, householdId, newName, [oldName]);
+      return { content: [{ type: "text", text: JSON.stringify({ name: newName }) }] };
     }
 
     case "pantry_delete": {

@@ -3,6 +3,7 @@ import {
   deleteIngredientProduct,
   getIngredientMacrosByName,
   listIngredientProducts,
+  loadIngredientNames,
   setIngredientProduct,
   listPreferences,
   setPreference,
@@ -11,7 +12,7 @@ import {
 import { GROCERY_RANGE_SCHEMA, loadGroceryList } from "./grocery.ts";
 import { estimatePurchase } from "../../supermarkets/pricing.ts";
 import { DEFAULT_PROVIDER_ID, PROVIDERS, getProvider } from "../../supermarkets/index.ts";
-import type { Pricing, ProductDetail, ProductSummary, SupermarketProvider } from "../../supermarkets/types.ts";
+import type { NutritionPanel, Pricing, ProductDetail, ProductSummary, SupermarketProvider } from "../../supermarkets/types.ts";
 import type { GroceryItem, GroceryPricing, PricedGroceryItem } from "../../../types/shared.ts";
 
 const DEFAULT_RESULTS = 10;
@@ -112,7 +113,7 @@ export const SUPERMARKET_TOOLS: ToolDefinition[] = [
   {
     name: "supermarket_product_link",
     description:
-      "Remember which product the household buys for an ingredient, so grocery_list_price can price it. Replaces any earlier link for that ingredient.",
+      "Remember which product the household buys for an ingredient, so grocery_list_price can price it. Replaces any earlier link for that ingredient. Also saves the product's nutrition if the ingredient has none.",
     inputSchema: {
       type: "object",
       properties: {
@@ -163,7 +164,7 @@ export async function savedStore(
   return { id: preference.value, name: preference.notes ?? undefined };
 }
 
-function toPriceFields(p: Pricing) {
+export function toPriceFields(p: Pricing) {
   return {
     price: p.price,
     regular_price: p.regularPrice,
@@ -211,6 +212,51 @@ function toProductResult(p: ProductDetail, provider: SupermarketProvider) {
   };
 }
 
+async function savePanel(
+  db: D1Database,
+  householdId: string,
+  name: string,
+  provider: SupermarketProvider,
+  product: ProductDetail,
+  basis: "per_100" | "per_serving",
+  panel: NutritionPanel & { calories: number },
+) {
+  return upsertIngredientMacros(db, householdId, {
+    name,
+    servingSize: basis === "per_serving" ? 1 : panel.serving_size,
+    servingUnit: basis === "per_serving" ? "count" : panel.serving_unit,
+    calories: panel.calories,
+    proteinG: panel.protein_g,
+    carbsG: panel.carbs_g,
+    fatG: panel.fat_g,
+    fiberG: panel.fiber_g,
+    saturatedFatG: panel.saturated_fat_g,
+    sodiumMg: panel.sodium_mg,
+    // One serving of a per_serving import is one piece; weighed goods list a typical piece weight.
+    ...(basis === "per_serving"
+      ? { unitSize: panel.serving_size, unitSizeUnit: panel.serving_unit }
+      : product.averageUnitGrams
+        ? { unitSize: product.averageUnitGrams, unitSizeUnit: "g" as const }
+        : {}),
+    source: { source: provider.id, ref: product.productId, label: productLabel(product) },
+  });
+}
+
+// Linking a product also fills in missing nutrition, and never replaces any.
+async function fillNutrition(
+  db: D1Database,
+  householdId: string,
+  name: string,
+  provider: SupermarketProvider,
+  product: ProductDetail,
+): Promise<"imported" | "kept existing" | "not on this product"> {
+  if (await getIngredientMacrosByName(db, householdId, name)) return "kept existing";
+  const panel = product.nutrition.per_100;
+  if (!panel || panel.calories === null || panel.preparation === "prepared") return "not on this product";
+  await savePanel(db, householdId, name, provider, product, "per_100", { ...panel, calories: panel.calories });
+  return "imported";
+}
+
 async function importMacros(
   args: Record<string, unknown>,
   db: D1Database,
@@ -245,25 +291,7 @@ async function importMacros(
     );
   }
 
-  const macros = await upsertIngredientMacros(db, householdId, {
-    name,
-    servingSize: basis === "per_serving" ? 1 : panel.serving_size,
-    servingUnit: basis === "per_serving" ? "count" : panel.serving_unit,
-    calories: panel.calories,
-    proteinG: panel.protein_g,
-    carbsG: panel.carbs_g,
-    fatG: panel.fat_g,
-    fiberG: panel.fiber_g,
-    saturatedFatG: panel.saturated_fat_g,
-    sodiumMg: panel.sodium_mg,
-    // One serving of a per_serving import is one piece; weighed goods list a typical piece weight.
-    ...(basis === "per_serving"
-      ? { unitSize: panel.serving_size, unitSizeUnit: panel.serving_unit }
-      : product.averageUnitGrams
-        ? { unitSize: product.averageUnitGrams, unitSizeUnit: "g" as const }
-        : {}),
-    source: { source: provider.id, ref: product.productId, label },
-  });
+  const macros = await savePanel(db, householdId, name, provider, product, basis, { ...panel, calories: panel.calories });
 
   return json({
     name: macros.name,
@@ -311,16 +339,22 @@ async function priceGroceryList(
   provider: SupermarketProvider,
   store: { id: string; name: string | undefined },
 ): Promise<ToolResult> {
-  const [list, links] = await Promise.all([
+  const [list, links, names] = await Promise.all([
     loadGroceryList(args, db, householdId),
     listIngredientProducts(db, householdId, provider.id),
+    loadIngredientNames(db, householdId),
   ]);
-  const byName = new Map(links.map((l) => [l.name.toLowerCase(), l]));
   const items: PricedGroceryItem[] = list.map(({ name, quantity, unit }) => ({ name, quantity, unit }));
 
-  const linked = items.filter((item) => byName.has(item.name.toLowerCase()));
+  const linkFor = new Map(
+    items.flatMap((item) => {
+      const link = names.pick(item.name, links, (l) => l.name);
+      return link ? [[item, link] as const] : [];
+    }),
+  );
+  const linked = [...linkFor.keys()];
   for (const item of linked.slice(MAX_PRICE_LOOKUPS)) {
-    const link = byName.get(item.name.toLowerCase())!;
+    const link = linkFor.get(item)!;
     item.product = { product_id: link.product_id, label: link.label, url: provider.productUrl(link.product_id) };
     item.note = "Not priced — too many items at once";
   }
@@ -328,7 +362,7 @@ async function priceGroceryList(
   for (let i = 0; i < lookups.length; i += PRICE_LOOKUP_BATCH) {
     await Promise.all(
       lookups.slice(i, i + PRICE_LOOKUP_BATCH).map(async (item) => {
-        Object.assign(item, await priceItem(item, byName.get(item.name.toLowerCase())!, provider, store.id));
+        Object.assign(item, await priceItem(item, linkFor.get(item)!, provider, store.id));
       }),
     );
   }
@@ -422,7 +456,8 @@ async function dispatch(
     const product = await provider.getProduct(storeId, productId);
     const link = { name: ingredient, provider: provider.id, productId: product.productId, label: productLabel(product) };
     await setIngredientProduct(db, householdId, link);
-    return json({ name: link.name, product_id: link.productId, label: link.label });
+    const nutrition = await fillNutrition(db, householdId, ingredient, provider, product);
+    return json({ name: link.name, product_id: link.productId, label: link.label, nutrition });
   }
   if (name === "supermarket_product_get") return json(toProductResult(await provider.getProduct(storeId, productId), provider));
   if (name === "supermarket_macros_import") return importMacros(args, db, householdId, provider, storeId, productId);

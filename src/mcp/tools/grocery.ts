@@ -1,6 +1,7 @@
 import type { GroceryItem, MealIngredient } from "../../../types/shared.ts";
 import type { MealEntry, PantryItem, ToolDefinition, ToolResult } from "../../types.ts";
-import { getMealEntries, listPantryItems } from "../../db/queries.ts";
+import { getMealEntries, listPantryItems, loadIngredientNames } from "../../db/queries.ts";
+import { IngredientNames } from "../../ingredients.ts";
 
 function currentWeekStart(): string {
   const now = new Date();
@@ -20,11 +21,14 @@ function addDays(isoDate: string, days: number): string {
 export function buildGroceryList(
   meals: MealEntry[],
   pantry: PantryItem[],
-  opts: { includeKeepInStock?: boolean } = {},
+  opts: { includeKeepInStock?: boolean; names?: IngredientNames } = {},
 ): GroceryItem[] {
+  const names = opts.names ?? new IngredientNames();
   const pantryMap = new Map<string, PantryItem>();
   for (const p of pantry) {
-    pantryMap.set(p.name.toLowerCase(), p);
+    // Under several names, the in-stock entry is the one that counts.
+    const key = names.key(p.name);
+    if (!pantryMap.has(key) || p.in_stock === 1) pantryMap.set(key, p);
   }
 
   // Pass 1: aggregate quantities for same name + same unit across all meals
@@ -34,16 +38,16 @@ export function buildGroceryList(
       ? (JSON.parse(meal.ingredients) as MealIngredient[])
       : [];
     for (const ing of ingredients) {
-      const key = `${ing.name.toLowerCase()}|${(ing.unit ?? "").toLowerCase()}`;
+      const key = `${names.key(ing.name)}|${(ing.unit ?? "").toLowerCase()}`;
       const existing = byNameUnit.get(key);
       if (existing) {
         if (ing.quantity !== undefined) {
           existing.quantity = (existing.quantity ?? 0) + ing.quantity;
         }
       } else {
-        const pantryItem = pantryMap.get(ing.name.toLowerCase());
+        const pantryItem = pantryMap.get(names.key(ing.name));
         byNameUnit.set(key, {
-          name: ing.name,
+          name: names.display(ing.name),
           quantity: ing.quantity,
           unit: ing.unit,
           category: pantryItem?.category ?? null,
@@ -56,7 +60,7 @@ export function buildGroceryList(
   // quantity/unit (we can't meaningfully add e.g. "200 ml" and "1 cup")
   const byName = new Map<string, GroceryItem>();
   for (const item of byNameUnit.values()) {
-    const key = item.name.toLowerCase();
+    const key = names.key(item.name);
     const existing = byName.get(key);
     if (!existing) {
       byName.set(key, { ...item });
@@ -70,9 +74,9 @@ export function buildGroceryList(
   if (opts.includeKeepInStock !== false) {
     for (const p of pantry) {
       if (p.keep_in_stock === 1 && p.in_stock === 0) {
-        const key = p.name.toLowerCase();
+        const key = names.key(p.name);
         if (!byName.has(key)) {
-          byName.set(key, { name: p.name, category: p.category });
+          byName.set(key, { name: names.display(p.name), category: p.category });
         }
       }
     }
@@ -81,7 +85,7 @@ export function buildGroceryList(
   // Keep only items that are absent from the pantry or out of stock
   return [...byName.values()]
     .filter(ing => {
-      const p = pantryMap.get(ing.name.toLowerCase());
+      const p = pantryMap.get(names.key(ing.name));
       return !p || p.in_stock === 0;
     })
     .sort((a, b) => {
@@ -116,12 +120,13 @@ export async function loadGroceryList(
   const dateTo = typeof args["date_to"] === "string" ? args["date_to"] : addDays(weekStart, 6);
   const includeKeepInStock = args["include_keep_in_stock"] !== false;
 
-  const [meals, pantry] = await Promise.all([
+  const [meals, pantry, names] = await Promise.all([
     getMealEntries(db, householdId, dateFrom, dateTo),
     listPantryItems(db, householdId),
+    loadIngredientNames(db, householdId),
   ]);
 
-  return buildGroceryList(meals, pantry, { includeKeepInStock });
+  return buildGroceryList(meals, pantry, { includeKeepInStock, names });
 }
 
 export const GROCERY_TOOLS: ToolDefinition[] = [

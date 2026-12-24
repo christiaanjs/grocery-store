@@ -1,5 +1,7 @@
 import type { FoodLogEntry, IngredientMacros, MealEntry, MealFeedback, MealIngredient, PantryItem, Preference, PreferenceHistory, User } from "../types.ts";
 
+import { IngredientNames, nameKey } from "../ingredients.ts";
+
 // ── Users / households ───────────────────────────────────────────────────
 
 export async function getUser(db: D1Database, id: string): Promise<User | null> {
@@ -141,10 +143,8 @@ export async function upsertPantryItem(
   },
 ): Promise<PantryItem> {
   const now = Date.now();
-  const existing = await db
-    .prepare("SELECT * FROM pantry_items WHERE household_id = ? AND lower(name) = lower(?)")
-    .bind(householdId, item.name)
-    .first<PantryItem>();
+  const names = await loadIngredientNames(db, householdId);
+  const existing = names.pick(item.name, await listPantryItems(db, householdId), (p) => p.name);
 
   if (existing) {
     await db
@@ -224,18 +224,37 @@ export async function deletePantryItem(
   return result.meta.changes > 0;
 }
 
+// Returns false if there's no such item, or another one already has the new name.
+export async function renamePantryItem(
+  db: D1Database,
+  householdId: string,
+  name: string,
+  newName: string,
+): Promise<boolean> {
+  const result = await db
+    .prepare(
+      `UPDATE pantry_items SET name = ?1, updated_at = ?2 WHERE household_id = ?3 AND lower(name) = lower(?4)
+       AND NOT EXISTS (SELECT 1 FROM pantry_items WHERE household_id = ?3 AND lower(name) = lower(?1) AND lower(name) <> lower(?4))`,
+    )
+    .bind(newName, Date.now(), householdId, name)
+    .run();
+  return result.meta.changes > 0;
+}
+
 export async function markPantryItemsOut(
   db: D1Database,
   householdId: string,
   names: string[],
 ): Promise<number> {
   if (names.length === 0) return 0;
-  const placeholders = names.map(() => "?").join(", ");
+  const known = await loadIngredientNames(db, householdId);
+  const keys = [...new Set(names.flatMap((n) => known.keys(n)))];
+  const placeholders = keys.map(() => "?").join(", ");
   const result = await db
     .prepare(
-      `UPDATE pantry_items SET in_stock = 0, updated_at = ? WHERE household_id = ? AND name IN (${placeholders})`,
+      `UPDATE pantry_items SET in_stock = 0, updated_at = ? WHERE household_id = ? AND lower(name) IN (${placeholders})`,
     )
-    .bind(Date.now(), householdId, ...names)
+    .bind(Date.now(), householdId, ...keys)
     .run();
   return result.meta.changes;
 }
@@ -680,10 +699,15 @@ export async function getIngredientMacrosByName(
   householdId: string,
   name: string,
 ): Promise<IngredientMacros | null> {
-  return db
-    .prepare("SELECT * FROM ingredient_macros WHERE household_id = ? AND lower(name) = lower(?)")
-    .bind(householdId, name)
-    .first<IngredientMacros>();
+  const names = await loadIngredientNames(db, householdId);
+  const keys = names.keys(name);
+  const rows = await db
+    .prepare(
+      `SELECT * FROM ingredient_macros WHERE household_id = ? AND lower(name) IN (${keys.map(() => "?").join(", ")})`,
+    )
+    .bind(householdId, ...keys)
+    .all<IngredientMacros>();
+  return names.pick(name, rows.results, (r) => r.name) ?? null;
 }
 
 export async function upsertIngredientMacros(
@@ -751,18 +775,19 @@ export async function upsertIngredientMacros(
     };
   }
 
+  const storedName = (await loadIngredientNames(db, householdId)).display(macros.name);
   const id = crypto.randomUUID();
   await db
     .prepare(
       "INSERT INTO ingredient_macros (id, household_id, name, serving_size, serving_unit, calories, protein_g, carbs_g, fat_g, fiber_g, saturated_fat_g, sodium_mg, updated_at, source, source_ref, source_label, unit_size, unit_size_unit) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
-    .bind(id, householdId, macros.name, servingSize, servingUnit, macros.calories, proteinG, carbsG, fatG, fiberG, saturatedFatG, sodiumMg, now, source, sourceRef, sourceLabel, unitSize, unitSizeUnit)
+    .bind(id, householdId, storedName, servingSize, servingUnit, macros.calories, proteinG, carbsG, fatG, fiberG, saturatedFatG, sodiumMg, now, source, sourceRef, sourceLabel, unitSize, unitSizeUnit)
     .run();
 
   return {
     id,
     household_id: householdId,
-    name: macros.name,
+    name: storedName,
     serving_size: servingSize,
     serving_unit: servingUnit,
     calories: macros.calories,
@@ -916,15 +941,17 @@ export async function setIngredientProduct(
   householdId: string,
   link: { name: string; provider: string; productId: string; label: string },
 ): Promise<void> {
+  const names = await loadIngredientNames(db, householdId);
+  const remove = db.prepare(
+    "DELETE FROM ingredient_products WHERE household_id = ? AND provider = ? AND lower(name) = ?",
+  );
   await db.batch([
-    db
-      .prepare("DELETE FROM ingredient_products WHERE household_id = ? AND provider = ? AND lower(name) = lower(?)")
-      .bind(householdId, link.provider, link.name),
+    ...names.keys(link.name).map((key) => remove.bind(householdId, link.provider, key)),
     db
       .prepare(
         "INSERT INTO ingredient_products (household_id, name, provider, product_id, label, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
       )
-      .bind(householdId, link.name, link.provider, link.productId, link.label, Date.now()),
+      .bind(householdId, names.display(link.name), link.provider, link.productId, link.label, Date.now()),
   ]);
 }
 
@@ -934,9 +961,50 @@ export async function deleteIngredientProduct(
   provider: string,
   name: string,
 ): Promise<boolean> {
+  const names = await loadIngredientNames(db, householdId);
+  const remove = db.prepare(
+    "DELETE FROM ingredient_products WHERE household_id = ? AND provider = ? AND lower(name) = ?",
+  );
+  const results = await db.batch(names.keys(name).map((key) => remove.bind(householdId, provider, key)));
+  return results.some((r) => r.meta.changes > 0);
+}
+
+// ── Ingredient names ─────────────────────────────────────────────────────
+
+export async function loadIngredientNames(db: D1Database, householdId: string): Promise<IngredientNames> {
   const result = await db
-    .prepare("DELETE FROM ingredient_products WHERE household_id = ? AND provider = ? AND lower(name) = lower(?)")
-    .bind(householdId, provider, name)
-    .run();
-  return result.meta.changes > 0;
+    .prepare("SELECT alias, name FROM ingredient_aliases WHERE household_id = ? ORDER BY created_at, alias")
+    .bind(householdId)
+    .all<{ alias: string; name: string }>();
+  return new IngredientNames(result.results);
+}
+
+// Folds every name of `main` and of each alias into one ingredient shown as `main`.
+export async function mergeIngredientNames(
+  db: D1Database,
+  householdId: string,
+  main: string,
+  aliases: string[],
+): Promise<void> {
+  const names = await loadIngredientNames(db, householdId);
+  const keys = new Set([main, ...aliases].flatMap((n) => [nameKey(n), ...names.keys(n)]));
+  const now = Date.now();
+  const remove = db.prepare("DELETE FROM ingredient_aliases WHERE household_id = ? AND lower(alias) = ?");
+  const insert = db.prepare(
+    "INSERT INTO ingredient_aliases (household_id, alias, name, created_at) VALUES (?, ?, ?, ?)",
+  );
+  await db.batch([
+    ...[...keys].map((key) => remove.bind(householdId, key)),
+    ...[...keys].filter((key) => key !== nameKey(main)).map((key) => insert.bind(householdId, key, main.trim(), now)),
+  ]);
+}
+
+export async function removeIngredientAliases(
+  db: D1Database,
+  householdId: string,
+  aliases: string[],
+): Promise<number> {
+  const remove = db.prepare("DELETE FROM ingredient_aliases WHERE household_id = ? AND lower(alias) = ?");
+  const results = await db.batch(aliases.map((a) => remove.bind(householdId, nameKey(a))));
+  return results.reduce((sum, r) => sum + r.meta.changes, 0);
 }

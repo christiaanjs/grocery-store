@@ -1425,3 +1425,96 @@ button {
   font-size: 0.75rem;
   color: #92400e;
 }
+
+/* ── Ingredient details (pantry) ────────────────────────────────────────── */
+
+.ingredient-details {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr));
+  gap: 1.25rem;
+  padding: 0.5rem 0;
+  color: #374151;
+}
+
+.ingredient-details h4 {
+  margin: 0 0 0.4rem;
+  font-size: 0.75rem;
+  text-transform: uppercase;
+  color: #6b7280;
+}
+
+.ingredient-details p { margin: 0 0 0.4rem; }
+
+.ingredient-details .grocery-product-btn { text-align: left; }
+
+.ingredient-nutrients {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(4.5rem, 1fr));
+  gap: 0.4rem;
+  margin: 0 0 0.4rem;
+}
+
+.ingredient-nutrients dt { font-size: 0.7rem; color: #6b7280; }
+
+.ingredient-nutrients dd { margin: 0; font-variant-numeric: tabular-nums; }
+
+.ingredient-aliases {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  list-style: none;
+  margin: 0 0 0.4rem;
+  padding: 0;
+}
+
+.ingredient-aliases li {
+  padding: 0.15rem 0.5rem;
+  background: #f3f4f6;
+  border-radius: 9999px;
+  font-size: 0.8rem;
+}
+
+.ingredient-aliases button {
+  margin-left: 0.3rem;
+  background: none;
+  border: none;
+  cursor: pointer;
+  color: #6b7280;
+}
+
+.ingredient-alias-form { display: flex; gap: 0.5rem; }
+
+.ingredient-alias-form input {
+  flex: 1;
+  min-width: 0;
+  padding: 0.35rem 0.5rem;
+  border: 1px solid #e5e7eb;
+  border-radius: 6px;
+  font: inherit;
+}
+
+/* The pantry table scrolls sideways on phones; keep the details panel on screen. */
+@media (max-width: 640px) {
+  /* `overflow: hidden` on the table would stop the panel sticking. */
+  .pantry-table { overflow: visible; }
+
+  .ingredient-details {
+    position: sticky;
+    left: 1rem;
+    width: calc(100vw - 3.5rem);
+    grid-template-columns: 1fr;
+    white-space: normal;
+  }
+}
+
+.pantry-name-btn {
+  background: none;
+  border: none;
+  padding: 0;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.pantry-name-btn:hover { text-decoration: underline; }

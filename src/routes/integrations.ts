@@ -1,7 +1,7 @@
 import { Hono } from "hono/tiny";
 import type { Env } from "../types.ts";
 import { authenticate } from "../auth/middleware.ts";
-import { getUser } from "../db/queries.ts";
+import { getUser, loadIngredientNames } from "../db/queries.ts";
 import { getMealEntries, listPantryItems } from "../db/queries.ts";
 import {
   getIntegration,
@@ -399,12 +399,13 @@ export async function handleExportToKeep(
     return json({ error: "date_from and date_to are required" }, 400);
   }
 
-  const [meals, pantry] = await Promise.all([
+  const [meals, pantry, names] = await Promise.all([
     getMealEntries(env.DB, user.household_id, body.date_from, body.date_to),
     listPantryItems(env.DB, user.household_id),
+    loadIngredientNames(env.DB, user.household_id),
   ]);
 
-  const items = buildGroceryList(meals, pantry);
+  const items = buildGroceryList(meals, pantry, { names });
   if (items.length === 0) {
     return json({ error: "No grocery items to export" }, 400);
   }

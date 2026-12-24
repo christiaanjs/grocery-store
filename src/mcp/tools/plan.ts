@@ -5,6 +5,7 @@ import {
   listIngredientProducts,
   listPantryItems,
   listPreferences,
+  loadIngredientNames,
   setPreference,
 } from "../../db/queries.ts";
 import { buildGroceryList } from "./grocery.ts";
@@ -242,17 +243,19 @@ async function evaluate(args: Record<string, unknown>, db: D1Database, household
   if (meals.length === 0) return fail("No meals to evaluate — pass meals, or a date range that has a saved plan");
   if (meals.length > MAX_MEALS) return fail(`At most ${MAX_MEALS} meals at a time`);
 
-  const [targets, pantry, links, store] = await Promise.all([
+  const [targets, pantry, links, store, known] = await Promise.all([
     loadTargets(db, householdId),
     listPantryItems(db, householdId),
     listIngredientProducts(db, householdId, provider.id),
     savedStore(db, householdId, provider),
+    loadIngredientNames(db, householdId),
   ]);
-  const linkFor = new Map(links.map((l) => [l.name.toLowerCase(), l.product_id]));
-  const names = meals.flatMap((m) => m.ingredients.map((i) => i.name.toLowerCase()));
-  const productIds = [...new Set(names.flatMap((n) => linkFor.get(n) ?? []))];
+  // One entry per ingredient, however many names the plan uses for it.
+  const names = [...new Map(meals.flatMap((m) => m.ingredients.map((i) => [known.key(i.name), known.display(i.name)]))).values()];
+  const linkFor = (ingredient: string) => known.pick(ingredient, links, (l) => l.name)?.product_id;
+  const productIds = [...new Set(names.flatMap((n) => linkFor(n) ?? []))];
   const products = store ? await lookupProducts(provider, store.id, productIds) : new Map<string, ProductDetail>();
-  const productFor = (ingredient: string) => products.get(linkFor.get(ingredient.toLowerCase()) ?? "");
+  const productFor = (ingredient: string) => products.get(linkFor(ingredient) ?? "");
 
   const mealResults: {
     meal: PlanMeal;
@@ -298,7 +301,7 @@ async function evaluate(args: Record<string, unknown>, db: D1Database, household
     steps: null,
     created_at: 0,
   }));
-  const list = buildGroceryList(entries, pantry, { includeKeepInStock: false });
+  const list = buildGroceryList(entries, pantry, { includeKeepInStock: false, names: known });
   let total = 0;
   const unpriced: string[] = [];
   const notes: string[] = [];
@@ -314,7 +317,7 @@ async function evaluate(args: Record<string, unknown>, db: D1Database, household
   const spanDays = (Date.parse(dates[dates.length - 1]!) - Date.parse(dates[0]!)) / 86_400_000 + 1;
   const budget =
     targets.budget_per_week === undefined ? undefined : cents(targets.budget_per_week * Math.max(1, spanDays / 7));
-  const inPantry = new Set(pantry.filter((p) => p.in_stock === 1).map((p) => p.name.toLowerCase()));
+  const inPantry = new Set(pantry.filter((p) => p.in_stock === 1).map((p) => known.key(p.name)));
 
   return json({
     targets,
@@ -339,8 +342,8 @@ async function evaluate(args: Record<string, unknown>, db: D1Database, household
             : { budget, against_budget: total > budget ? "over" : unpriced.length > 0 ? "unknown" : "within" }),
         }
       : { unavailable: `No ${provider.name} store selected` },
-    to_link: [...new Set(names)].filter((n) => !linkFor.has(n)),
-    assumed_in_pantry: [...new Set(names)].filter((n) => inPantry.has(n)),
+    to_link: names.filter((n) => !linkFor(n)),
+    assumed_in_pantry: names.filter((n) => inPantry.has(known.key(n))),
   });
 }
 

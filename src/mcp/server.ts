@@ -8,8 +8,9 @@ import { NUTRITION_TOOLS, handleNutritionTool } from "./tools/nutrition.ts";
 import { PANTRY_TOOLS, handlePantryTool } from "./tools/pantry.ts";
 import { PREFERENCE_TOOLS, handlePreferenceTool } from "./tools/preferences.ts";
 import { PLAN_TOOLS, handlePlanTool } from "./tools/plan.ts";
+import { INGREDIENT_TOOLS, handleIngredientTool } from "./tools/ingredients.ts";
 
-const ALL_TOOLS = [...PANTRY_TOOLS, ...MEAL_TOOLS, ...PREFERENCE_TOOLS, ...FEEDBACK_TOOLS, ...GROCERY_TOOLS, ...NUTRITION_TOOLS, ...SUPERMARKET_TOOLS, ...PLAN_TOOLS];
+const ALL_TOOLS = [...PANTRY_TOOLS, ...MEAL_TOOLS, ...PREFERENCE_TOOLS, ...FEEDBACK_TOOLS, ...GROCERY_TOOLS, ...NUTRITION_TOOLS, ...SUPERMARKET_TOOLS, ...PLAN_TOOLS, ...INGREDIENT_TOOLS];
 const PROTOCOL_VERSION = "2024-11-05";
 
 export async function handleMcp(request: Request, env: Env, userId: string): Promise<Response> {
@@ -90,12 +91,16 @@ async function dispatch(req: McpRequest, env: Env, userId: string): Promise<McpR
 
       const isPlanTool = PLAN_TOOLS.some((t) => t.name === params.name);
 
-      if (!isPlanTool && !isPantryTool && !isMealTool && !isPreferenceTool && !isFeedbackTool && !isGroceryTool && !isNutritionTool && !isSupermarketTool) {
+      const isIngredientTool = INGREDIENT_TOOLS.some((t) => t.name === params.name);
+
+      if (!isIngredientTool && !isPlanTool && !isPantryTool && !isMealTool && !isPreferenceTool && !isFeedbackTool && !isGroceryTool && !isNutritionTool && !isSupermarketTool) {
         return { jsonrpc: "2.0", id, error: { code: -32601, message: `Unknown tool: ${params.name}` } };
       }
 
       let toolResult: ToolResult;
-      if (isPlanTool) {
+      if (isIngredientTool) {
+        toolResult = await handleIngredientTool(params.name, args, env.DB, householdId);
+      } else if (isPlanTool) {
         toolResult = await handlePlanTool(params.name, args, env.DB, householdId);
       } else if (isPantryTool) {
         toolResult = await handlePantryTool(params.name, args, env.DB, householdId);

@@ -142,3 +142,12 @@ CREATE TABLE ingredient_products (
 );
 
 CREATE UNIQUE INDEX idx_ingredient_products_unique ON ingredient_products(household_id, provider, LOWER(name));
+
+CREATE TABLE ingredient_aliases (
+  household_id TEXT NOT NULL REFERENCES households(id),
+  alias TEXT NOT NULL,
+  name TEXT NOT NULL,           -- the ingredient's main name
+  created_at INTEGER NOT NULL
+);
+
+CREATE UNIQUE INDEX idx_ingredient_aliases_unique ON ingredient_aliases(household_id, LOWER(alias));

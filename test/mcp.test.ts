@@ -99,6 +99,7 @@ describe("tools/list", () => {
       "pantry_list",
       "pantry_update",
       "pantry_mark_out",
+      "pantry_rename",
       "pantry_delete",
       "pantry_bulk_update",
       "pantry_list_categories",
@@ -130,6 +131,10 @@ describe("tools/list", () => {
       "grocery_list_price",
       "plan_targets_set",
       "meal_plan_evaluate",
+      "ingredient_list",
+      "ingredient_get",
+      "ingredient_merge",
+      "ingredient_unmerge",
     ]);
   });
 

@@ -1,6 +1,6 @@
 import { getValidToken, clearTokens } from "./auth.ts";
-export type { PantryItem, MealIngredient, MealEntryData, GroceryItem, IngredientMacrosData, FoodLogEntryData, NutritionTotals, SupermarketProduct, PricedGroceryItem, GroceryPricing } from "../../types/shared.ts";
-import type { PantryItem, MealIngredient, MealEntryData, GroceryItem, IngredientMacrosData, FoodLogEntryData, NutritionTotals, SupermarketProduct, GroceryPricing } from "../../types/shared.ts";
+export type { PantryItem, MealIngredient, MealEntryData, GroceryItem, IngredientMacrosData, FoodLogEntryData, NutritionTotals, SupermarketProduct, PricedGroceryItem, GroceryPricing, IngredientDetail } from "../../types/shared.ts";
+import type { PantryItem, MealIngredient, MealEntryData, GroceryItem, IngredientMacrosData, FoodLogEntryData, NutritionTotals, SupermarketProduct, GroceryPricing, IngredientDetail } from "../../types/shared.ts";
 
 const WORKER_BASE = import.meta.env.VITE_WORKER_URL ?? "";
 
@@ -324,3 +324,17 @@ export const priceGroceryList = (dateFrom: string, dateTo: string, includeKeepIn
     date_to: dateTo,
     include_keep_in_stock: includeKeepInStock,
   });
+
+export const getIngredient = (name: string) => mcpCall<IngredientDetail>("ingredient_get", { name });
+
+export const mergeIngredientNames = (name: string, aliases: string[]) =>
+  mcpCall<IngredientDetail>("ingredient_merge", { name, aliases });
+
+export const unmergeIngredientNames = (aliases: string[]) =>
+  mcpCall<{ removed: number }>("ingredient_unmerge", { aliases });
+
+export const renamePantryItem = (name: string, newName: string) =>
+  mcpCall<{ name: string }>("pantry_rename", { name, new_name: newName });
+
+export const importProductNutrition = (name: string, productId: string) =>
+  mcpCall<IngredientMacrosData>("supermarket_macros_import", { name, product_id: productId, overwrite: true });
