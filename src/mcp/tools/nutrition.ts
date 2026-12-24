@@ -102,6 +102,9 @@ function toMacrosData(row: IngredientMacros): IngredientMacrosData {
     fiber_g: row.fiber_g,
     saturated_fat_g: row.saturated_fat_g,
     sodium_mg: row.sodium_mg,
+    ...(row.source !== null
+      ? { source: row.source, source_ref: row.source_ref ?? undefined, source_label: row.source_label ?? undefined }
+      : {}),
   };
 }
 
@@ -184,7 +187,7 @@ async function resolveEntry(
   const macros = await getIngredientMacrosByName(db, householdId, name);
   if (!macros) {
     return {
-      error: `entries[${index}] ("${name}") has no calories and no stored macros were found — provide calories directly or add it via ingredient_macros_set first`,
+      error: `entries[${index}] ("${name}") has no calories and no stored macros were found — provide calories directly, or add it first via newworld_macros_import or ingredient_macros_set`,
     };
   }
   let ratio = 1;
@@ -530,7 +533,7 @@ export async function handleNutritionTool(
         return {
           content: [{
             type: "text",
-            text: `None of the ingredients in "${meal.name}" have stored macros — add them via ingredient_macros_set first, or log this meal manually with food_log_add`,
+            text: `None of the ingredients in "${meal.name}" have stored macros — add them via newworld_macros_import or ingredient_macros_set first, or log this meal manually with food_log_add`,
           }],
           isError: true,
         };

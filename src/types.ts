@@ -72,6 +72,9 @@ export interface IngredientMacros {
   saturated_fat_g: number | null;
   sodium_mg: number | null;
   updated_at: number;
+  source: string | null;
+  source_ref: string | null;
+  source_label: string | null;
 }
 
 export interface FoodLogEntry {

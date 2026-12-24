@@ -55,6 +55,10 @@ export interface IngredientMacrosData {
   fiber_g: number | null;
   saturated_fat_g: number | null;
   sodium_mg: number | null;
+  // Set only for profiles imported from a supermarket product.
+  source?: string;
+  source_ref?: string;
+  source_label?: string;
 }
 
 export interface FoodLogEntryData {

@@ -120,6 +120,11 @@ describe("tools/list", () => {
       "food_log_get",
       "food_log_delete",
       "food_log_log_meal",
+      "newworld_store_list",
+      "newworld_store_set",
+      "newworld_product_search",
+      "newworld_product_get",
+      "newworld_macros_import",
     ]);
   });
 

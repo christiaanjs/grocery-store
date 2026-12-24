@@ -81,7 +81,10 @@ CREATE TABLE ingredient_macros (
   fiber_g REAL,
   saturated_fat_g REAL,
   sodium_mg REAL,
-  updated_at INTEGER NOT NULL
+  updated_at INTEGER NOT NULL,
+  source TEXT,                  -- 'newworld' when imported, NULL when entered manually
+  source_ref TEXT,              -- supermarket product id
+  source_label TEXT             -- brand, name and size of that product
 );
 
 CREATE TABLE food_log_entries (

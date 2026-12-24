@@ -1,0 +1,163 @@
+import { SELF } from "cloudflare:test";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+
+const STORE_ID = "60928d93-06fa-4d8f-92a6-8c359e7e846d";
+
+function nutrient(type: string, qty: number, uom: string, extra: Record<string, unknown> = {}) {
+  return {
+    nutrientType: type,
+    qtyContained: qty,
+    nutrientUom: uom,
+    nutrientBasisQty: 100,
+    nutrientBasisQtyUom: "GRM",
+    nutrientBasisQuantityType: "BY_MEASURE",
+    preparationState: "UNPREPARED",
+    ...extra,
+  };
+}
+
+const perServing = { nutrientBasisQty: 160, nutrientBasisQuantityType: "BY_SERVING" };
+
+const PRODUCTS: Record<string, unknown> = {
+  "5223553-EA-000": {
+    productId: "5223553-EA-000",
+    name: "Greek Yoghurt",
+    brand: "Meadow Fresh",
+    displayName: "800g",
+    sku: "9415522002738",
+    price: 969,
+    ingredientStatement: "Low Fat Milk, Live Cultures (Milk)",
+    allergenStatement: "Contains Milk",
+    nutritionalInfo: {
+      noServesPerPack: 5,
+      nutrients: [
+        nutrient("ENER-", 310, "KJO"),
+        nutrient("PRO-", 9.5, "GRM"),
+        nutrient("NA", 35, "MGM"),
+        nutrient("ENER-", 500, "KJO", perServing),
+      ],
+    },
+  },
+  "5039956-EA-000": { productId: "5039956-EA-000", name: "Broccoli", displayName: "ea", sku: "4060", price: 299 },
+  "5000001-EA-000": {
+    productId: "5000001-EA-000",
+    name: "Stock Pot",
+    nutritionalInfo: { nutrients: [nutrient("ENER-", 20, "KJO", { preparationState: "PREPARED" })] },
+  },
+};
+
+beforeAll(() => {
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+    const url = String(input instanceof Request ? input.url : input);
+    if (url.endsWith("/api/user/get-current-user")) {
+      return Response.json({ access_token: "guest", expires_time: new Date(Date.now() + 1_800_000).toISOString() });
+    }
+    if (url.endsWith("/v1/edge/store")) {
+      return Response.json({ stores: [{ id: STORE_ID, name: "New World Metro", address: "Auckland" }] });
+    }
+    if (url.endsWith("/search/paginated/products")) {
+      return Response.json({
+        totalHits: 1,
+        products: [{ productId: "5223553-EA-000", name: "Greek Yoghurt", singlePrice: { price: 969 } }],
+      });
+    }
+    const product = PRODUCTS[url.split("/product/")[1] ?? ""];
+    return product ? Response.json(product) : new Response("not found", { status: 404 });
+  });
+});
+
+afterAll(() => {
+  vi.restoreAllMocks();
+});
+
+async function call(tool: string, args: Record<string, unknown> = {}) {
+  const res = await SELF.fetch("http://localhost/mcp", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-Dev-Token": "test-token" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: tool, arguments: args } }),
+  });
+  const body = (await res.json()) as { result: { content: Array<{ text: string }>; isError?: boolean } };
+  return { text: body.result.content[0]!.text, isError: body.result.isError === true };
+}
+
+async function data<T>(tool: string, args: Record<string, unknown> = {}): Promise<T> {
+  const result = await call(tool, args);
+  expect(result.isError, result.text).toBe(false);
+  return JSON.parse(result.text) as T;
+}
+
+describe("new world tools", () => {
+  it("asks for a store before searching", async () => {
+    const result = await call("newworld_product_search", { query: "yoghurt" });
+    expect(result.isError).toBe(true);
+    expect(result.text).toContain("newworld_store_set");
+  });
+
+  it("rejects an unknown store and saves a known one", async () => {
+    expect((await call("newworld_store_set", { store_id: "nope" })).isError).toBe(true);
+    await data("newworld_store_set", { store_id: STORE_ID });
+    const list = await data<{ current_store_id: string }>("newworld_store_list", { query: "metro  Auckland" });
+    expect(list.current_store_id).toBe(STORE_ID);
+    expect(list).toMatchObject({ stores: [{ id: STORE_ID }] });
+  });
+
+  it("searches with prices and nutrition per 100g", async () => {
+    const result = await data<{ products: Array<Record<string, unknown>> }>("newworld_product_search", {
+      query: "yoghurt",
+      include_nutrition: true,
+    });
+    expect(result.products[0]).toMatchObject({
+      price: 9.69,
+      nutrition_per_100: { calories: 74.1, protein_g: 9.5, sodium_mg: 35, fat_g: null },
+    });
+  });
+
+  it("returns ingredients and allergens, and null nutrition for fresh produce", async () => {
+    expect(await data("newworld_product_get", { product_id: "5223553-EA-000" })).toMatchObject({
+      barcode: "9415522002738",
+      ingredients: "Low Fat Milk, Live Cultures (Milk)",
+      allergens: "Contains Milk",
+    });
+    expect(await data("newworld_product_get", { product_id: "5039956-EA-000" })).toMatchObject({ nutrition: null });
+  });
+
+  it("imports a profile that food_log_add then uses", async () => {
+    await data("newworld_macros_import", { product_id: "5223553-EA-000", name: "greek yoghurt" });
+    const log = await data<{ totals: { calories: number; protein_g: number } }>("food_log_add", {
+      date: "2026-05-07",
+      entries: [{ name: "greek yoghurt", quantity: 200, unit: "g" }],
+    });
+    expect(log.totals.calories).toBeCloseTo(148.2);
+    expect(log.totals.protein_g).toBeCloseTo(19);
+  });
+
+  it("only replaces a profile when asked, and manual edits drop the provenance", async () => {
+    const args = { product_id: "5223553-EA-000", name: "Greek Yoghurt", basis: "per_serving" };
+    expect((await call("newworld_macros_import", args)).text).toContain("overwrite");
+    expect(await data("newworld_macros_import", { ...args, overwrite: true })).toMatchObject({
+      serving_size: 1,
+      serving_unit: "count",
+      calories: 119.5,
+      protein_g: null,
+      source: "newworld",
+      one_count_is: "160 g",
+    });
+    const manual = await data<Record<string, unknown>>("ingredient_macros_set", { name: "greek yoghurt", calories: 80 });
+    expect(manual["source"]).toBeUndefined();
+  });
+
+  it("refuses to import a missing or prepared-only panel", async () => {
+    expect((await call("newworld_macros_import", { product_id: "5039956-EA-000", name: "broccoli" })).text).toContain(
+      "no usable",
+    );
+    expect((await call("newworld_macros_import", { product_id: "5000001-EA-000", name: "stock" })).text).toContain(
+      "prepared",
+    );
+  });
+
+  it("validates product ids and reports API failures as tool errors", async () => {
+    expect((await call("newworld_product_get", { product_id: "../store" })).isError).toBe(true);
+    const missing = await call("newworld_product_get", { product_id: "999-EA-000" });
+    expect(missing).toMatchObject({ isError: true, text: "New World API request failed (HTTP 404)" });
+  });
+});
