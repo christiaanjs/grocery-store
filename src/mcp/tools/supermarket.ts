@@ -5,45 +5,53 @@ import {
   setPreference,
   upsertIngredientMacros,
 } from "../../db/queries.ts";
-import { getProduct, listStores, searchProducts } from "../../newworld/client.ts";
-import type { NwProductDetail, NwSearchProduct } from "../../newworld/client.ts";
-import { parseNutrition } from "../../newworld/nutrition.ts";
+import { DEFAULT_PROVIDER_ID, PROVIDERS, getProvider } from "../../supermarkets/index.ts";
+import type { ProductDetail, ProductSummary, SupermarketProvider } from "../../supermarkets/types.ts";
 
-const STORE_PREFERENCE_KEY = "newworld_store_id";
 const DEFAULT_RESULTS = 10;
 const MAX_RESULTS = 20;
 // Nutrition needs one extra request per product, so it is limited to the top few results.
 const MAX_NUTRITION_LOOKUPS = 5;
 
-const STORE_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const PRODUCT_ID_PATTERN = /^\d+-[A-Z]+-[0-9A-Z]+$/;
+const PROVIDER_SCHEMA = {
+  type: "string",
+  enum: PROVIDERS.map((p) => p.id),
+  description: `Supermarket chain: ${PROVIDERS.map((p) => `${p.id} (${p.name})`).join(", ")}. Defaults to ${DEFAULT_PROVIDER_ID}.`,
+};
 
-export const NEWWORLD_TOOLS: ToolDefinition[] = [
+export const SUPERMARKET_TOOLS: ToolDefinition[] = [
   {
-    name: "newworld_store_list",
+    name: "supermarket_store_list",
     description:
-      "Find New World (NZ supermarket) stores. Prices and stock are per store, so pick one with newworld_store_set before searching.",
+      "Find a supermarket chain's stores. Prices and stock are per store, so pick one with supermarket_store_set before searching.",
     inputSchema: {
       type: "object",
-      properties: { query: { type: "string", description: "Filter by store name or address, e.g. a suburb or city." } },
+      properties: {
+        provider: PROVIDER_SCHEMA,
+        query: { type: "string", description: "Filter by store name or address, e.g. a suburb or city." },
+      },
     },
   },
   {
-    name: "newworld_store_set",
-    description: "Save the household's New World store, used by the other newworld_ tools.",
+    name: "supermarket_store_set",
+    description: "Save the household's store for a supermarket chain, used by the other supermarket_ tools.",
     inputSchema: {
       type: "object",
-      properties: { store_id: { type: "string", description: "Store id from newworld_store_list." } },
+      properties: {
+        provider: PROVIDER_SCHEMA,
+        store_id: { type: "string", description: "Store id from supermarket_store_list." },
+      },
       required: ["store_id"],
     },
   },
   {
-    name: "newworld_product_search",
+    name: "supermarket_product_search",
     description:
-      "Search products sold at the household's New World store, with prices. Set include_nutrition to compare the nutrition of the top results.",
+      "Search products sold at the household's supermarket store, with prices. Set include_nutrition to compare the nutrition of the top results.",
     inputSchema: {
       type: "object",
       properties: {
+        provider: PROVIDER_SCHEMA,
         query: { type: "string", description: "What to search for, e.g. 'greek yoghurt'." },
         max_results: { type: "number", description: `Defaults to ${DEFAULT_RESULTS}, at most ${MAX_RESULTS}.` },
         specials_only: { type: "boolean", description: "Only products on special." },
@@ -56,23 +64,27 @@ export const NEWWORLD_TOOLS: ToolDefinition[] = [
     },
   },
   {
-    name: "newworld_product_get",
+    name: "supermarket_product_get",
     description:
-      "Get a New World product's ingredient list, allergen statement and nutrition panel. Fresh produce and meat often have no panel.",
+      "Get a supermarket product's ingredient list, allergen statement and nutrition panel. Fresh produce and meat often have no panel.",
     inputSchema: {
       type: "object",
-      properties: { product_id: { type: "string", description: "Product id from newworld_product_search." } },
+      properties: {
+        provider: PROVIDER_SCHEMA,
+        product_id: { type: "string", description: "Product id from supermarket_product_search." },
+      },
       required: ["product_id"],
     },
   },
   {
-    name: "newworld_macros_import",
+    name: "supermarket_macros_import",
     description:
-      "Save a New World product's nutrition panel as the stored ingredient_macros profile for an ingredient, so food_log_add and food_log_log_meal can use it. Show the user which product you're using if the match isn't obvious.",
+      "Save a supermarket product's nutrition panel as the stored ingredient_macros profile for an ingredient, so food_log_add and food_log_log_meal can use it. Show the user which product you're using if the match isn't obvious.",
     inputSchema: {
       type: "object",
       properties: {
-        product_id: { type: "string", description: "Product id from newworld_product_search." },
+        provider: PROVIDER_SCHEMA,
+        product_id: { type: "string", description: "Product id from supermarket_product_search." },
         name: {
           type: "string",
           description: "Ingredient name to store it under, exactly as used in meals and the pantry (e.g. 'greek yoghurt', not the product title).",
@@ -98,48 +110,46 @@ function fail(text: string): ToolResult {
   return { content: [{ type: "text", text }], isError: true };
 }
 
-async function savedStoreId(db: D1Database, householdId: string): Promise<string | null> {
-  const [preference] = await listPreferences(db, householdId, STORE_PREFERENCE_KEY);
-  return preference && STORE_ID_PATTERN.test(preference.value) ? preference.value : null;
+function storePreferenceKey(provider: SupermarketProvider): string {
+  return `supermarket_store:${provider.id}`;
 }
 
-function dollars(cents: number | undefined): number | undefined {
-  return cents === undefined ? undefined : Math.round(cents) / 100;
+async function savedStoreId(
+  db: D1Database,
+  householdId: string,
+  provider: SupermarketProvider,
+): Promise<string | null> {
+  const [preference] = await listPreferences(db, householdId, storePreferenceKey(provider));
+  return preference && provider.isStoreId(preference.value) ? preference.value : null;
 }
 
-function toSearchResult(p: NwSearchProduct) {
-  const comparative = p.singlePrice?.comparativePrice;
-  const multiBuy = p.promotions?.find((promo) => (promo.threshold ?? 1) > 1 && promo.rewardValue !== undefined);
+function toSearchResult(p: ProductSummary) {
   return {
     product_id: p.productId,
     name: p.name,
     brand: p.brand,
-    size: p.displayName,
-    price: dollars(p.singlePrice?.price),
-    unit_price:
-      comparative?.pricePerUnit !== undefined
-        ? `$${(comparative.pricePerUnit / 100).toFixed(2)}/${comparative.measureDescription ?? "unit"}`
-        : undefined,
-    on_special: Boolean(p.singlePrice?.promoId) || (p.promotions?.length ?? 0) > 0 || undefined,
-    multi_buy: multiBuy ? `${multiBuy.threshold} for $${(multiBuy.rewardValue! / 100).toFixed(2)}` : undefined,
-    available_online: p.availability?.includes("ONLINE"),
+    size: p.size,
+    price: p.price,
+    unit_price: p.unitPrice,
+    on_special: p.onSpecial || undefined,
+    multi_buy: p.multiBuy,
+    available_online: p.availableOnline,
   };
 }
 
-function toProductResult(p: NwProductDetail) {
-  const nutrition = parseNutrition(p);
-  const hasNutrition = nutrition.per_100 !== null || nutrition.per_serving !== null;
+function toProductResult(p: ProductDetail) {
+  const hasNutrition = p.nutrition.per_100 !== null || p.nutrition.per_serving !== null;
   return {
     product_id: p.productId,
     name: p.name,
     brand: p.brand,
-    size: p.displayName,
-    price: dollars(p.price),
-    barcode: p.sku && p.sku.length >= 8 ? p.sku : undefined,
-    ingredients: p.ingredientStatement ?? null,
-    allergens: p.allergenStatement ?? null,
-    servings_per_pack: p.nutritionalInfo?.noServesPerPack,
-    nutrition: hasNutrition ? nutrition : null,
+    size: p.size,
+    price: p.price,
+    barcode: p.barcode,
+    ingredients: p.ingredients,
+    allergens: p.allergens,
+    servings_per_pack: p.servingsPerPack,
+    nutrition: hasNutrition ? p.nutrition : null,
   };
 }
 
@@ -147,6 +157,7 @@ async function importMacros(
   args: Record<string, unknown>,
   db: D1Database,
   householdId: string,
+  provider: SupermarketProvider,
   storeId: string,
   productId: string,
 ): Promise<ToolResult> {
@@ -162,12 +173,12 @@ async function importMacros(
     );
   }
 
-  const product = await getProduct(storeId, productId);
-  const panel = parseNutrition(product)[basis];
-  const label = [product.brand, product.name, product.displayName].filter(Boolean).join(" ");
+  const product = await provider.getProduct(storeId, productId);
+  const panel = product.nutrition[basis];
+  const label = [product.brand, product.name, product.size].filter(Boolean).join(" ");
   if (!panel || panel.calories === null) {
     return fail(
-      `New World has no usable ${basis} nutrition panel for "${label}". Try another product, or enter values with ingredient_macros_set.`,
+      `${provider.name} has no usable ${basis} nutrition panel for "${label}". Try another product, or enter values with ingredient_macros_set.`,
     );
   }
   if (panel.preparation === "prepared") {
@@ -187,7 +198,7 @@ async function importMacros(
     fiberG: panel.fiber_g,
     saturatedFatG: panel.saturated_fat_g,
     sodiumMg: panel.sodium_mg,
-    source: { source: "newworld", ref: product.productId, label },
+    source: { source: provider.id, ref: product.productId, label },
   });
 
   return json({
@@ -214,17 +225,22 @@ async function dispatch(
   db: D1Database,
   householdId: string,
 ): Promise<ToolResult> {
-  if (name === "newworld_store_list" || name === "newworld_store_set") {
-    const stores = (await listStores()).map((s) => ({ id: s.id, name: s.name, address: s.address }));
-    if (name === "newworld_store_set") {
+  const providerId = args["provider"] ?? DEFAULT_PROVIDER_ID;
+  const provider = typeof providerId === "string" ? getProvider(providerId) : undefined;
+  if (!provider) return fail(`Unknown provider — use one of: ${PROVIDERS.map((p) => p.id).join(", ")}`);
+
+  if (name === "supermarket_store_list" || name === "supermarket_store_set") {
+    const stores = await provider.listStores();
+    if (name === "supermarket_store_set") {
       const store = stores.find((s) => s.id === args["store_id"]);
-      if (!store) return fail("Unknown store_id — get one from newworld_store_list");
-      await setPreference(db, householdId, STORE_PREFERENCE_KEY, store.id, store.name);
-      return json({ store });
+      if (!store) return fail("Unknown store_id — get one from supermarket_store_list");
+      await setPreference(db, householdId, storePreferenceKey(provider), store.id, store.name);
+      return json({ provider: provider.id, store });
     }
     const words = typeof args["query"] === "string" ? args["query"].toLowerCase().split(/\s+/) : [];
     return json({
-      current_store_id: await savedStoreId(db, householdId),
+      provider: provider.id,
+      current_store_id: await savedStoreId(db, householdId, provider),
       stores: stores.filter((s) => {
         const text = `${s.name} ${s.address ?? ""}`.toLowerCase();
         return words.every((word) => text.includes(word));
@@ -232,16 +248,18 @@ async function dispatch(
     });
   }
 
-  const storeId = await savedStoreId(db, householdId);
+  const storeId = await savedStoreId(db, householdId, provider);
   if (!storeId) {
-    return fail("No New World store selected — ask the user where they shop, then use newworld_store_list and newworld_store_set");
+    return fail(
+      `No ${provider.name} store selected — ask the user where they shop, then use supermarket_store_list and supermarket_store_set`,
+    );
   }
 
-  if (name === "newworld_product_search") {
+  if (name === "supermarket_product_search") {
     const query = typeof args["query"] === "string" ? args["query"].trim() : "";
     if (query === "") return fail("query is required");
     const requested = typeof args["max_results"] === "number" ? Math.floor(args["max_results"]) : DEFAULT_RESULTS;
-    const { products, totalHits } = await searchProducts(storeId, query, {
+    const { products, totalMatches } = await provider.searchProducts(storeId, query, {
       maxResults: Math.min(Math.max(requested, 1), MAX_RESULTS),
       specialsOnly: args["specials_only"] === true,
     });
@@ -249,28 +267,29 @@ async function dispatch(
       products.map(async (p, i) => {
         const result = toSearchResult(p);
         if (args["include_nutrition"] !== true || i >= MAX_NUTRITION_LOOKUPS) return result;
-        if (!PRODUCT_ID_PATTERN.test(p.productId)) return result;
+        if (!provider.isProductId(p.productId)) return result;
         try {
-          return { ...result, nutrition_per_100: parseNutrition(await getProduct(storeId, p.productId)).per_100 };
+          const detail = await provider.getProduct(storeId, p.productId);
+          return { ...result, nutrition_per_100: detail.nutrition.per_100 };
         } catch (error) {
           // One failed lookup shouldn't discard the whole search.
           return { ...result, nutrition_error: error instanceof Error ? error.message : String(error) };
         }
       }),
     );
-    return json({ total_matches: totalHits, products: results });
+    return json({ provider: provider.id, total_matches: totalMatches, products: results });
   }
 
   const productId = typeof args["product_id"] === "string" ? args["product_id"] : "";
-  if (!PRODUCT_ID_PATTERN.test(productId)) {
-    return fail("product_id is required, in the form returned by newworld_product_search (e.g. '5223553-EA-000')");
+  if (!provider.isProductId(productId)) {
+    return fail("product_id is required, in the form returned by supermarket_product_search");
   }
-  if (name === "newworld_product_get") return json(toProductResult(await getProduct(storeId, productId)));
-  if (name === "newworld_macros_import") return importMacros(args, db, householdId, storeId, productId);
+  if (name === "supermarket_product_get") return json(toProductResult(await provider.getProduct(storeId, productId)));
+  if (name === "supermarket_macros_import") return importMacros(args, db, householdId, provider, storeId, productId);
   return fail(`Unknown tool: ${name}`);
 }
 
-export async function handleNewWorldTool(
+export async function handleSupermarketTool(
   name: string,
   args: Record<string, unknown>,
   db: D1Database,
@@ -279,7 +298,7 @@ export async function handleNewWorldTool(
   try {
     return await dispatch(name, args, db, householdId);
   } catch (error) {
-    console.error("New World tool failed", { tool: name, error });
+    console.error("Supermarket tool failed", { tool: name, error });
     return fail(error instanceof Error ? error.message : String(error));
   }
 }

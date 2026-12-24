@@ -238,19 +238,23 @@ Add new tools in `src/mcp/tools/`. Each file exports a `definition` (JSON Schema
 | `meal_plan_delete` | Remove meals for specific days |
 | `meal_plan_suggest` | (future) Suggest meals based on what's in the pantry |
 
-### New World tools
+### Supermarket tools
 
-Product, ingredient and nutrition search against New World's unofficial anonymous API (`src/newworld/`). It is undocumented and can change without notice. Shapes follow the Foodstuffs provider in `trundler-mcp`; the guest token is a plain `POST /api/user/get-current-user`, so no `curl` is needed.
+Product, ingredient and nutrition search. Every tool takes an optional `provider` (default `newworld`).
 
 | Tool | Description |
 |------|-------------|
-| `newworld_store_list` | Find stores |
-| `newworld_store_set` | Save the household's store (preference `newworld_store_id`) |
-| `newworld_product_search` | Search with prices, optionally with nutrition for the top 5 |
-| `newworld_product_get` | Ingredients, allergens, nutrition panel, barcode |
-| `newworld_macros_import` | Save a product's panel to `ingredient_macros` |
+| `supermarket_store_list` | Find stores |
+| `supermarket_store_set` | Save the household's store (preference `supermarket_store:<provider>`) |
+| `supermarket_product_search` | Search with prices, optionally with nutrition for the top 5 |
+| `supermarket_product_get` | Ingredients, allergens, nutrition panel, barcode |
+| `supermarket_macros_import` | Save a product's panel to `ingredient_macros` |
 
-Imported profiles feed `food_log_add` and `food_log_log_meal`, and record their origin in `ingredient_macros.source*`. A manual `ingredient_macros_set` clears it. Fresh produce and meat often have no panel.
+Imported profiles feed `food_log_add` and `food_log_log_meal`, and record their origin in `ingredient_macros.source*` (`source` is the provider id). A manual `ingredient_macros_set` clears it. Fresh produce and meat often have no panel.
+
+**Providers** live in `src/supermarkets/`. To add a chain, implement `SupermarketProvider` (`types.ts`) and add it to `PROVIDERS` in `index.ts`; the tools need no changes. The provider maps its API into the shared shapes (money in dollars, nutrition per 100g/ml and per serving) and validates its own store and product ids.
+
+The only provider is New World (`foodstuffs.ts`), using Foodstuffs' unofficial anonymous API: undocumented and can change without notice. Shapes follow the Foodstuffs provider in `trundler-mcp`; the guest token is a plain `POST /api/user/get-current-user`, so no `curl` is needed. Pak'nSave runs the same platform, so it should only need another banner config (untested).
 
 ---
 

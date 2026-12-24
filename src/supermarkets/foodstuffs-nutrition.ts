@@ -1,19 +1,5 @@
-import type { NwNutrient, NwProductDetail } from "./client.ts";
-
-export interface NutritionPanel {
-  serving_size: number;
-  serving_unit: "g" | "ml";
-  // "prepared" values describe the made-up food (e.g. diluted stock), not what's in the pack.
-  preparation: "as_sold" | "prepared";
-  calories: number | null;
-  protein_g: number | null;
-  carbs_g: number | null;
-  fat_g: number | null;
-  fiber_g: number | null;
-  saturated_fat_g: number | null;
-  sodium_mg: number | null;
-  sugar_g: number | null;
-}
+import type { NwNutrient, NwProductDetail } from "./foodstuffs.ts";
+import type { Nutrition, NutritionPanel } from "./types.ts";
 
 const KJ_PER_KCAL = 4.184;
 
@@ -58,11 +44,7 @@ function toPanel(nutrients: NwNutrient[]): NutritionPanel | null {
   };
 }
 
-/** The pack's nutrition panel per 100g/ml and per serving. Either may be absent. */
-export function parseNutrition(product: NwProductDetail): {
-  per_100: NutritionPanel | null;
-  per_serving: NutritionPanel | null;
-} {
+export function parseNutrition(product: NwProductDetail): Nutrition {
   const nutrients = product.nutritionalInfo?.nutrients ?? [];
   return {
     per_100: toPanel(nutrients.filter((n) => n.nutrientBasisQuantityType === "BY_MEASURE")),

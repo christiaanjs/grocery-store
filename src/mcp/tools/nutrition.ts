@@ -187,7 +187,7 @@ async function resolveEntry(
   const macros = await getIngredientMacrosByName(db, householdId, name);
   if (!macros) {
     return {
-      error: `entries[${index}] ("${name}") has no calories and no stored macros were found — provide calories directly, or add it first via newworld_macros_import or ingredient_macros_set`,
+      error: `entries[${index}] ("${name}") has no calories and no stored macros were found — provide calories directly, or add it first via supermarket_macros_import or ingredient_macros_set`,
     };
   }
   let ratio = 1;
@@ -533,7 +533,7 @@ export async function handleNutritionTool(
         return {
           content: [{
             type: "text",
-            text: `None of the ingredients in "${meal.name}" have stored macros — add them via newworld_macros_import or ingredient_macros_set first, or log this meal manually with food_log_add`,
+            text: `None of the ingredients in "${meal.name}" have stored macros — add them via supermarket_macros_import or ingredient_macros_set first, or log this meal manually with food_log_add`,
           }],
           isError: true,
         };

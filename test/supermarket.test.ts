@@ -86,23 +86,28 @@ async function data<T>(tool: string, args: Record<string, unknown> = {}): Promis
   return JSON.parse(result.text) as T;
 }
 
-describe("new world tools", () => {
+describe("supermarket tools", () => {
   it("asks for a store before searching", async () => {
-    const result = await call("newworld_product_search", { query: "yoghurt" });
+    const result = await call("supermarket_product_search", { query: "yoghurt" });
     expect(result.isError).toBe(true);
-    expect(result.text).toContain("newworld_store_set");
+    expect(result.text).toContain("supermarket_store_set");
+  });
+
+  it("rejects an unregistered provider", async () => {
+    const result = await call("supermarket_store_list", { provider: "countdown" });
+    expect(result).toMatchObject({ isError: true, text: "Unknown provider — use one of: newworld" });
   });
 
   it("rejects an unknown store and saves a known one", async () => {
-    expect((await call("newworld_store_set", { store_id: "nope" })).isError).toBe(true);
-    await data("newworld_store_set", { store_id: STORE_ID });
-    const list = await data<{ current_store_id: string }>("newworld_store_list", { query: "metro  Auckland" });
+    expect((await call("supermarket_store_set", { store_id: "nope" })).isError).toBe(true);
+    await data("supermarket_store_set", { store_id: STORE_ID });
+    const list = await data<{ current_store_id: string }>("supermarket_store_list", { query: "metro  Auckland" });
     expect(list.current_store_id).toBe(STORE_ID);
     expect(list).toMatchObject({ stores: [{ id: STORE_ID }] });
   });
 
   it("searches with prices and nutrition per 100g", async () => {
-    const result = await data<{ products: Array<Record<string, unknown>> }>("newworld_product_search", {
+    const result = await data<{ products: Array<Record<string, unknown>> }>("supermarket_product_search", {
       query: "yoghurt",
       include_nutrition: true,
     });
@@ -113,16 +118,16 @@ describe("new world tools", () => {
   });
 
   it("returns ingredients and allergens, and null nutrition for fresh produce", async () => {
-    expect(await data("newworld_product_get", { product_id: "5223553-EA-000" })).toMatchObject({
+    expect(await data("supermarket_product_get", { product_id: "5223553-EA-000" })).toMatchObject({
       barcode: "9415522002738",
       ingredients: "Low Fat Milk, Live Cultures (Milk)",
       allergens: "Contains Milk",
     });
-    expect(await data("newworld_product_get", { product_id: "5039956-EA-000" })).toMatchObject({ nutrition: null });
+    expect(await data("supermarket_product_get", { product_id: "5039956-EA-000" })).toMatchObject({ nutrition: null });
   });
 
   it("imports a profile that food_log_add then uses", async () => {
-    await data("newworld_macros_import", { product_id: "5223553-EA-000", name: "greek yoghurt" });
+    await data("supermarket_macros_import", { product_id: "5223553-EA-000", name: "greek yoghurt" });
     const log = await data<{ totals: { calories: number; protein_g: number } }>("food_log_add", {
       date: "2026-05-07",
       entries: [{ name: "greek yoghurt", quantity: 200, unit: "g" }],
@@ -133,8 +138,8 @@ describe("new world tools", () => {
 
   it("only replaces a profile when asked, and manual edits drop the provenance", async () => {
     const args = { product_id: "5223553-EA-000", name: "Greek Yoghurt", basis: "per_serving" };
-    expect((await call("newworld_macros_import", args)).text).toContain("overwrite");
-    expect(await data("newworld_macros_import", { ...args, overwrite: true })).toMatchObject({
+    expect((await call("supermarket_macros_import", args)).text).toContain("overwrite");
+    expect(await data("supermarket_macros_import", { ...args, overwrite: true })).toMatchObject({
       serving_size: 1,
       serving_unit: "count",
       calories: 119.5,
@@ -147,17 +152,17 @@ describe("new world tools", () => {
   });
 
   it("refuses to import a missing or prepared-only panel", async () => {
-    expect((await call("newworld_macros_import", { product_id: "5039956-EA-000", name: "broccoli" })).text).toContain(
+    expect((await call("supermarket_macros_import", { product_id: "5039956-EA-000", name: "broccoli" })).text).toContain(
       "no usable",
     );
-    expect((await call("newworld_macros_import", { product_id: "5000001-EA-000", name: "stock" })).text).toContain(
+    expect((await call("supermarket_macros_import", { product_id: "5000001-EA-000", name: "stock" })).text).toContain(
       "prepared",
     );
   });
 
   it("validates product ids and reports API failures as tool errors", async () => {
-    expect((await call("newworld_product_get", { product_id: "../store" })).isError).toBe(true);
-    const missing = await call("newworld_product_get", { product_id: "999-EA-000" });
+    expect((await call("supermarket_product_get", { product_id: "../store" })).isError).toBe(true);
+    const missing = await call("supermarket_product_get", { product_id: "999-EA-000" });
     expect(missing).toMatchObject({ isError: true, text: "New World API request failed (HTTP 404)" });
   });
 });

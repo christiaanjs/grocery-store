@@ -3,12 +3,12 @@ import { getOrCreateHousehold } from "../db/queries.ts";
 import { FEEDBACK_TOOLS, handleFeedbackTool } from "./tools/feedback.ts";
 import { GROCERY_TOOLS, handleGroceryTool } from "./tools/grocery.ts";
 import { MEAL_TOOLS, handleMealTool } from "./tools/meals.ts";
-import { NEWWORLD_TOOLS, handleNewWorldTool } from "./tools/newworld.ts";
+import { SUPERMARKET_TOOLS, handleSupermarketTool } from "./tools/supermarket.ts";
 import { NUTRITION_TOOLS, handleNutritionTool } from "./tools/nutrition.ts";
 import { PANTRY_TOOLS, handlePantryTool } from "./tools/pantry.ts";
 import { PREFERENCE_TOOLS, handlePreferenceTool } from "./tools/preferences.ts";
 
-const ALL_TOOLS = [...PANTRY_TOOLS, ...MEAL_TOOLS, ...PREFERENCE_TOOLS, ...FEEDBACK_TOOLS, ...GROCERY_TOOLS, ...NUTRITION_TOOLS, ...NEWWORLD_TOOLS];
+const ALL_TOOLS = [...PANTRY_TOOLS, ...MEAL_TOOLS, ...PREFERENCE_TOOLS, ...FEEDBACK_TOOLS, ...GROCERY_TOOLS, ...NUTRITION_TOOLS, ...SUPERMARKET_TOOLS];
 const PROTOCOL_VERSION = "2024-11-05";
 
 export async function handleMcp(request: Request, env: Env, userId: string): Promise<Response> {
@@ -85,9 +85,9 @@ async function dispatch(req: McpRequest, env: Env, userId: string): Promise<McpR
       const isGroceryTool = GROCERY_TOOLS.some((t) => t.name === params.name);
       const isNutritionTool = NUTRITION_TOOLS.some((t) => t.name === params.name);
 
-      const isNewWorldTool = NEWWORLD_TOOLS.some((t) => t.name === params.name);
+      const isSupermarketTool = SUPERMARKET_TOOLS.some((t) => t.name === params.name);
 
-      if (!isPantryTool && !isMealTool && !isPreferenceTool && !isFeedbackTool && !isGroceryTool && !isNutritionTool && !isNewWorldTool) {
+      if (!isPantryTool && !isMealTool && !isPreferenceTool && !isFeedbackTool && !isGroceryTool && !isNutritionTool && !isSupermarketTool) {
         return { jsonrpc: "2.0", id, error: { code: -32601, message: `Unknown tool: ${params.name}` } };
       }
 
@@ -102,8 +102,8 @@ async function dispatch(req: McpRequest, env: Env, userId: string): Promise<McpR
         toolResult = await handleFeedbackTool(params.name, args, env, householdId);
       } else if (isGroceryTool) {
         toolResult = await handleGroceryTool(params.name, args, env.DB, householdId);
-      } else if (isNewWorldTool) {
-        toolResult = await handleNewWorldTool(params.name, args, env.DB, householdId);
+      } else if (isSupermarketTool) {
+        toolResult = await handleSupermarketTool(params.name, args, env.DB, householdId);
       } else {
         toolResult = await handleNutritionTool(params.name, args, env.DB, householdId);
       }

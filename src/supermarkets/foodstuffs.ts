@@ -1,0 +1,202 @@
+// Provider for Foodstuffs NZ's anonymous online-shopping API. New World, Pak'nSave and
+// Four Square share it on different hosts; only New World is registered so far.
+// Unofficial and undocumented: it can change without notice. Endpoint shapes follow
+// the trundler-mcp Foodstuffs provider; the guest token comes from a plain POST
+// (trundler shells out to curl for it, which a Worker can't do).
+
+import { parseNutrition } from "./foodstuffs-nutrition.ts";
+import type { ProductDetail, ProductSummary, SearchOptions, Store, SupermarketProvider } from "./types.ts";
+
+const TIMEOUT_MS = 10_000;
+const STORE_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const PRODUCT_ID_PATTERN = /^\d+-[A-Z]+-[0-9A-Z]+$/;
+
+export interface FoodstuffsBanner {
+  id: string;
+  name: string;
+  site: string;
+  api: string;
+}
+
+export const NEW_WORLD: FoodstuffsBanner = {
+  id: "newworld",
+  name: "New World",
+  site: "https://www.newworld.co.nz",
+  api: "https://api-prod.newworld.co.nz/v1/edge",
+};
+
+export interface NwSearchProduct {
+  productId: string;
+  name?: string;
+  brand?: string;
+  displayName?: string;
+  availability?: string[];
+  singlePrice?: {
+    price?: number; // cents
+    promoId?: string;
+    comparativePrice?: { pricePerUnit?: number; measureDescription?: string };
+  };
+  promotions?: Array<{ rewardValue?: number; threshold?: number }>;
+}
+
+export interface NwNutrient {
+  nutrientType: string;
+  qtyContained?: number;
+  nutrientUom: string;
+  nutrientBasisQty: number;
+  nutrientBasisQtyUom: string;
+  nutrientBasisQuantityType: "BY_MEASURE" | "BY_SERVING";
+  preparationState?: "PREPARED" | "UNPREPARED";
+  servingSizes?: Array<{ uomToValue?: { uom?: string; value?: number } }>;
+}
+
+export interface NwProductDetail {
+  productId: string;
+  name?: string;
+  brand?: string;
+  displayName?: string;
+  sku?: string; // barcode for packaged goods, a short PLU code for fresh items
+  price?: number; // cents
+  ingredientStatement?: string;
+  allergenStatement?: string;
+  nutritionalInfo?: { noServesPerPack?: number; nutrients?: NwNutrient[] };
+}
+
+function dollars(cents: number | undefined): number | undefined {
+  return cents === undefined ? undefined : Math.round(cents) / 100;
+}
+
+function toSummary(p: NwSearchProduct): ProductSummary {
+  const comparative = p.singlePrice?.comparativePrice;
+  const multiBuy = p.promotions?.find((promo) => (promo.threshold ?? 1) > 1 && promo.rewardValue !== undefined);
+  return {
+    productId: p.productId,
+    name: p.name,
+    brand: p.brand,
+    size: p.displayName,
+    price: dollars(p.singlePrice?.price),
+    unitPrice:
+      comparative?.pricePerUnit !== undefined
+        ? `$${(comparative.pricePerUnit / 100).toFixed(2)}/${comparative.measureDescription ?? "unit"}`
+        : undefined,
+    onSpecial: Boolean(p.singlePrice?.promoId) || (p.promotions?.length ?? 0) > 0,
+    multiBuy: multiBuy ? `${multiBuy.threshold} for $${(multiBuy.rewardValue! / 100).toFixed(2)}` : undefined,
+    availableOnline: p.availability?.includes("ONLINE"),
+  };
+}
+
+export class FoodstuffsProvider implements SupermarketProvider {
+  readonly id: string;
+  readonly name: string;
+  private token: { value: string; expiresAt: number } | null = null;
+
+  constructor(private readonly banner: FoodstuffsBanner) {
+    this.id = banner.id;
+    this.name = banner.name;
+  }
+
+  isStoreId(value: string): boolean {
+    return STORE_ID_PATTERN.test(value);
+  }
+
+  isProductId(value: string): boolean {
+    return PRODUCT_ID_PATTERN.test(value);
+  }
+
+  async listStores(): Promise<Store[]> {
+    const raw = await this.apiFetch<Store[] | { stores?: Store[] }>("/store");
+    const stores = Array.isArray(raw) ? raw : (raw.stores ?? []);
+    return stores.map((s) => ({ id: s.id, name: s.name, address: s.address }));
+  }
+
+  async searchProducts(
+    storeId: string,
+    query: string,
+    opts: SearchOptions,
+  ): Promise<{ products: ProductSummary[]; totalMatches: number }> {
+    const filters = opts.specialsOnly ? `stores:${storeId} AND onPromotion:${storeId}` : `stores:${storeId}`;
+    const res = await this.apiFetch<{ products?: NwSearchProduct[]; totalHits?: number }>(
+      "/search/paginated/products",
+      {
+        algoliaQuery: {
+          attributesToHighlight: [],
+          attributesToRetrieve: ["productID", "Type"],
+          filters,
+          hitsPerPage: opts.maxResults,
+          page: 0,
+          query,
+        },
+        algoliaFacetQueries: [],
+        storeId,
+        hitsPerPage: opts.maxResults,
+        page: 0,
+        sortOrder: "NI_POPULARITY_ASC",
+        tobaccoQuery: false,
+      },
+    );
+    const products = (res.products ?? []).map(toSummary);
+    return { products, totalMatches: res.totalHits ?? products.length };
+  }
+
+  async getProduct(storeId: string, productId: string): Promise<ProductDetail> {
+    const p = await this.apiFetch<NwProductDetail>(`/store/${storeId}/product/${productId}`);
+    return {
+      productId: p.productId,
+      name: p.name,
+      brand: p.brand,
+      size: p.displayName,
+      price: dollars(p.price),
+      barcode: p.sku && p.sku.length >= 8 ? p.sku : undefined,
+      ingredients: p.ingredientStatement ?? null,
+      allergens: p.allergenStatement ?? null,
+      servingsPerPack: p.nutritionalInfo?.noServesPerPack,
+      nutrition: parseNutrition(p),
+    };
+  }
+
+  private headers(): Record<string, string> {
+    return {
+      "User-Agent": "Mozilla/5.0 (compatible; grocery-store-mcp)",
+      Accept: "application/json",
+      "Content-Type": "application/json",
+      Origin: this.banner.site,
+      Referer: `${this.banner.site}/`,
+    };
+  }
+
+  private async guestToken(): Promise<string> {
+    if (this.token && this.token.expiresAt - Date.now() > 60_000) return this.token.value;
+    const res = await fetch(`${this.banner.site}/api/user/get-current-user`, {
+      method: "POST",
+      headers: this.headers(),
+      body: "{}",
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+    });
+    if (!res.ok) throw new Error(`${this.name} guest token request failed (HTTP ${res.status})`);
+    const body = (await res.json()) as { access_token?: string; expires_time?: string };
+    if (!body.access_token) throw new Error(`${this.name} returned no guest token`);
+    const expiresAt = Date.parse(body.expires_time ?? "");
+    this.token = {
+      value: body.access_token,
+      expiresAt: Number.isNaN(expiresAt) ? Date.now() + 10 * 60_000 : expiresAt,
+    };
+    return this.token.value;
+  }
+
+  private async apiFetch<T>(path: string, body?: unknown): Promise<T> {
+    const request = async () =>
+      fetch(this.banner.api + path, {
+        method: body === undefined ? "GET" : "POST",
+        headers: { ...this.headers(), Authorization: `Bearer ${await this.guestToken()}` },
+        ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+        signal: AbortSignal.timeout(TIMEOUT_MS),
+      });
+    let res = await request();
+    if (res.status === 401) {
+      this.token = null;
+      res = await request();
+    }
+    if (!res.ok) throw new Error(`${this.name} API request failed (HTTP ${res.status})`);
+    return (await res.json()) as T;
+  }
+}

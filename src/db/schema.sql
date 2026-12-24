@@ -82,7 +82,7 @@ CREATE TABLE ingredient_macros (
   saturated_fat_g REAL,
   sodium_mg REAL,
   updated_at INTEGER NOT NULL,
-  source TEXT,                  -- 'newworld' when imported, NULL when entered manually
+  source TEXT,                  -- supermarket provider id (e.g. 'newworld') when imported, NULL when entered manually
   source_ref TEXT,              -- supermarket product id
   source_label TEXT             -- brand, name and size of that product
 );
