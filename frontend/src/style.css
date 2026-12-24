@@ -1388,12 +1388,20 @@ button {
 }
 
 .product-picker-results li {
-  display: block;
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
   padding: 0;
   border: 0;
 }
 
+.product-picker-view {
+  font-size: 0.8rem;
+  white-space: nowrap;
+}
+
 .product-picker-results button {
+  flex: 1;
   display: flex;
   justify-content: space-between;
   gap: 1rem;

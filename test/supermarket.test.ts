@@ -197,6 +197,9 @@ describe("supermarket tools", () => {
       range,
     );
     expect(priced).toMatchObject({ total: 15, priced: 1 });
+    expect(priced.items.find((i) => i["name"] === "Greek yoghurt")?.["product"]).toMatchObject({
+      url: "https://www.newworld.co.nz/shop/product/5223553_ea_000nw",
+    });
     expect(priced.items.find((i) => i["name"] === "Greek yoghurt")).toMatchObject({
       packs: 2,
       price: 7.5,

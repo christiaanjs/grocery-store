@@ -79,6 +79,8 @@ export interface SupermarketProvider {
   readonly name: string;
   isStoreId(value: string): boolean;
   isProductId(value: string): boolean;
+  /** The product's page on the chain's website. */
+  productUrl(productId: string): string;
   listStores(): Promise<Store[]>;
   searchProducts(
     storeId: string,

@@ -21,7 +21,7 @@ function itemKey(item: GroceryItem): string {
 }
 
 function priceDetail(line: PricedGroceryItem): string {
-  const parts = [line.product?.label ?? ""];
+  const parts: string[] = [];
   if (line.packs !== undefined && line.price !== undefined) parts.push(`${line.packs} × $${line.price.toFixed(2)}`);
   if (line.kg !== undefined && line.price !== undefined) parts.push(`${line.kg} kg × $${line.price.toFixed(2)}/kg`);
   if (line.cost === undefined && line.price !== undefined) {
@@ -209,7 +209,14 @@ export function GroceryList({ onAuthError }: { onAuthError: (err: unknown) => vo
             {formatItem(item)}
             {line?.regular_price !== undefined && <span class="price-badge">Special</span>}
           </span>
-          {line?.product && <span class="grocery-price-note">{priceDetail(line)}</span>}
+          {line?.product && (
+            <span class="grocery-price-note">
+              <a href={line.product.url} target="_blank" rel="noopener noreferrer" class="keep-link">
+                {line.product.label}
+              </a>
+              {priceDetail(line) && ` · ${priceDetail(line)}`}
+            </span>
+          )}
         </div>
         {line?.cost !== undefined && <span class="grocery-item-cost">${line.cost.toFixed(2)}</span>}
         {line && (

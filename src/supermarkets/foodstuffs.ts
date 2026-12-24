@@ -16,6 +16,7 @@ export interface FoodstuffsBanner {
   name: string;
   site: string;
   api: string;
+  urlSuffix: string; // ends the product ids in website addresses
 }
 
 export const NEW_WORLD: FoodstuffsBanner = {
@@ -23,6 +24,7 @@ export const NEW_WORLD: FoodstuffsBanner = {
   name: "New World",
   site: "https://www.newworld.co.nz",
   api: "https://api-prod.newworld.co.nz/v1/edge",
+  urlSuffix: "nw",
 };
 
 export interface NwPromotion {
@@ -164,6 +166,12 @@ export class FoodstuffsProvider implements SupermarketProvider {
 
   isProductId(value: string): boolean {
     return PRODUCT_ID_PATTERN.test(value);
+  }
+
+  // The website writes "5223553-EA-000" as "5223553_ea_000nw".
+  productUrl(productId: string): string {
+    const slug = productId.toLowerCase().replaceAll("-", "_");
+    return `${this.banner.site}/shop/product/${slug}${this.banner.urlSuffix}`;
   }
 
   async listStores(): Promise<Store[]> {

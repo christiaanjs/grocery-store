@@ -175,9 +175,10 @@ function toPriceFields(p: Pricing) {
   };
 }
 
-function toSearchResult(p: ProductSummary) {
+function toSearchResult(p: ProductSummary, provider: SupermarketProvider) {
   return {
     product_id: p.productId,
+    url: provider.productUrl(p.productId),
     name: p.name,
     brand: p.brand,
     size: p.size,
@@ -192,10 +193,11 @@ function productLabel(p: ProductDetail): string {
   return [p.brand, p.name, p.size].filter(Boolean).join(" ");
 }
 
-function toProductResult(p: ProductDetail) {
+function toProductResult(p: ProductDetail, provider: SupermarketProvider) {
   const hasNutrition = p.nutrition.per_100 !== null || p.nutrition.per_serving !== null;
   return {
     product_id: p.productId,
+    url: provider.productUrl(p.productId),
     name: p.name,
     brand: p.brand,
     size: p.size,
@@ -280,7 +282,7 @@ async function priceItem(
   provider: SupermarketProvider,
   storeId: string,
 ): Promise<Partial<PricedGroceryItem>> {
-  const linked = { product_id: link.product_id, label: link.label };
+  const linked = { product_id: link.product_id, label: link.label, url: provider.productUrl(link.product_id) };
   try {
     const product = await provider.getProduct(storeId, link.product_id);
     return {
@@ -309,7 +311,11 @@ async function priceGroceryList(
   const items: PricedGroceryItem[] = list.map(({ name, quantity, unit }) => ({ name, quantity, unit }));
 
   const linked = items.filter((item) => byName.has(item.name.toLowerCase()));
-  for (const item of linked.slice(MAX_PRICE_LOOKUPS)) item.note = "Not priced — too many items at once";
+  for (const item of linked.slice(MAX_PRICE_LOOKUPS)) {
+    const link = byName.get(item.name.toLowerCase())!;
+    item.product = { product_id: link.product_id, label: link.label, url: provider.productUrl(link.product_id) };
+    item.note = "Not priced — too many items at once";
+  }
   const lookups = linked.slice(0, MAX_PRICE_LOOKUPS);
   for (let i = 0; i < lookups.length; i += PRICE_LOOKUP_BATCH) {
     await Promise.all(
@@ -383,7 +389,7 @@ async function dispatch(
     });
     const results = await Promise.all(
       products.map(async (p, i) => {
-        const result = toSearchResult(p);
+        const result = toSearchResult(p, provider);
         if (args["include_nutrition"] !== true || i >= MAX_NUTRITION_LOOKUPS) return result;
         if (!provider.isProductId(p.productId)) return result;
         try {
@@ -410,7 +416,7 @@ async function dispatch(
     await setIngredientProduct(db, householdId, link);
     return json({ name: link.name, product_id: link.productId, label: link.label });
   }
-  if (name === "supermarket_product_get") return json(toProductResult(await provider.getProduct(storeId, productId)));
+  if (name === "supermarket_product_get") return json(toProductResult(await provider.getProduct(storeId, productId), provider));
   if (name === "supermarket_macros_import") return importMacros(args, db, householdId, provider, storeId, productId);
   return fail(`Unknown tool: ${name}`);
 }

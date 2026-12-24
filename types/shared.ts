@@ -89,6 +89,7 @@ export interface NutritionTotals {
 
 export interface SupermarketProduct {
   product_id: string;
+  url: string;
   name?: string;
   brand?: string;
   size?: string;
@@ -104,7 +105,7 @@ export interface PricedGroceryItem {
   quantity?: number;
   unit?: string;
   // Absent when no product is linked to this ingredient.
-  product?: { product_id: string; label: string; size?: string };
+  product?: { product_id: string; label: string; url: string; size?: string };
   price?: number;
   regular_price?: number;
   card_required?: boolean;

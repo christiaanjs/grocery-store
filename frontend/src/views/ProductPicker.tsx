@@ -105,6 +105,15 @@ export function ProductPicker({ ingredient, linked, onChanged, onClose, onAuthEr
                   {p.regular_price !== undefined && <span class="price-badge">Special</span>}
                 </span>
               </button>
+              <a
+                href={p.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                class="keep-link product-picker-view"
+                aria-label={`View ${p.name ?? "product"} on the supermarket website`}
+              >
+                View ↗
+              </a>
             </li>
           ))}
         </ul>
