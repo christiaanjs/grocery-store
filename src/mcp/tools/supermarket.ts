@@ -4,6 +4,7 @@ import {
   getIngredientMacrosByName,
   listIngredientMacros,
   listIngredientProducts,
+  saveCachedProduct,
   loadIngredientNames,
   setIngredientProduct,
   listPreferences,
@@ -11,6 +12,7 @@ import {
   upsertIngredientMacros,
 } from "../../db/queries.ts";
 import { GROCERY_RANGE_SCHEMA, loadGroceryList } from "./grocery.ts";
+import { lookupProducts, type Defer } from "../../supermarkets/price-cache.ts";
 import { estimatePurchase, parsePackSize, pieceSize, type Amount } from "../../supermarkets/pricing.ts";
 import { DEFAULT_PROVIDER_ID, PROVIDERS, getProvider } from "../../supermarkets/index.ts";
 import type { NutritionPanel, Pricing, ProductDetail, ProductSummary, SupermarketProvider } from "../../supermarkets/types.ts";
@@ -21,8 +23,6 @@ const MAX_RESULTS = 20;
 // Nutrition needs one extra request per product, so it is limited to the top few results.
 const MAX_NUTRITION_LOOKUPS = 5;
 // Each priced item is one request to the chain; Workers cap requests per invocation.
-const MAX_PRICE_LOOKUPS = 40;
-const PRICE_LOOKUP_BATCH = 6;
 
 const PROVIDER_SCHEMA = {
   type: "string",
@@ -358,33 +358,13 @@ async function importMacros(
   });
 }
 
-async function priceItem(
-  item: Pick<GroceryItem, "quantity" | "unit">,
-  link: { product_id: string; label: string },
-  provider: SupermarketProvider,
-  storeId: string,
-  piece: Amount | undefined,
-): Promise<Partial<PricedGroceryItem> & { failed?: true }> {
-  const linked = { product_id: link.product_id, label: link.label, url: provider.productUrl(link.product_id) };
-  try {
-    const product = await provider.getProduct(storeId, link.product_id);
-    return {
-      product: { ...linked, size: product.size },
-      ...toPriceFields(product),
-      ...estimatePurchase(item, product, piece),
-    };
-  } catch (error) {
-    console.error("Price lookup failed", { productId: link.product_id, error });
-    return { product: linked, note: "Couldn't get a price at this store", failed: true };
-  }
-}
-
 async function priceGroceryList(
   args: Record<string, unknown>,
   db: D1Database,
   householdId: string,
   provider: SupermarketProvider,
   store: { id: string; name: string | undefined },
+  defer?: Defer,
 ): Promise<ToolResult> {
   const [list, links, names, profiles] = await Promise.all([
     loadGroceryList(args, db, householdId),
@@ -400,39 +380,29 @@ async function priceGroceryList(
       return link ? [[item, link] as const] : [];
     }),
   );
-  const linked = [...linkFor.keys()];
-  for (const item of linked.slice(MAX_PRICE_LOOKUPS)) {
-    const link = linkFor.get(item)!;
-    item.product = { product_id: link.product_id, label: link.label, url: provider.productUrl(link.product_id) };
-    item.note = "Not priced — too many items at once";
-  }
-  const lookups = linked.slice(0, MAX_PRICE_LOOKUPS);
-  // A whole batch failing means the chain isn't answering: waiting out the rest would
-  // only run past the caller's time limit.
-  let down = false;
-  for (let i = 0; i < lookups.length; i += PRICE_LOOKUP_BATCH) {
-    if (down) {
-      for (const item of lookups.slice(i)) {
-        const link = linkFor.get(item)!;
-        item.product = { product_id: link.product_id, label: link.label, url: provider.productUrl(link.product_id) };
-        item.note = "Couldn't get a price at this store";
-      }
-      break;
+  const { found, skipped } = await lookupProducts(
+    db,
+    provider,
+    store.id,
+    [...linkFor.values()].map((link) => link.product_id),
+    defer,
+  );
+  for (const [item, link] of linkFor) {
+    const linked = { product_id: link.product_id, label: link.label, url: provider.productUrl(link.product_id) };
+    const hit = found.get(link.product_id);
+    if (!hit) {
+      item.product = linked;
+      item.note = skipped.has(link.product_id)
+        ? "Not priced — too many items at once"
+        : "Couldn't get a price at this store";
+      continue;
     }
-    const failures = await Promise.all(
-      lookups.slice(i, i + PRICE_LOOKUP_BATCH).map(async (item) => {
-        const { failed, ...priced } = await priceItem(
-          item,
-          linkFor.get(item)!,
-          provider,
-          store.id,
-          pieceSize(names.pick(item.name, profiles, (p) => p.name)),
-        );
-        Object.assign(item, priced);
-        return failed === true;
-      }),
-    );
-    down = failures.length === PRICE_LOOKUP_BATCH && failures.every(Boolean);
+    Object.assign(item, {
+      product: { ...linked, size: hit.product.size },
+      ...toPriceFields(hit.product),
+      ...estimatePurchase(item, hit.product, pieceSize(names.pick(item.name, profiles, (p) => p.name))),
+      ...(hit.asOf ? { price_as_of: hit.asOf } : {}),
+    });
   }
 
   const costs = items.flatMap((item) => (item.cost === undefined ? [] : [item.cost]));
@@ -450,6 +420,7 @@ async function dispatch(
   args: Record<string, unknown>,
   db: D1Database,
   householdId: string,
+  defer?: Defer,
 ): Promise<ToolResult> {
   const providerId = args["provider"] ?? DEFAULT_PROVIDER_ID;
   const provider = typeof providerId === "string" ? getProvider(providerId) : undefined;
@@ -487,7 +458,7 @@ async function dispatch(
   }
   const storeId = store.id;
 
-  if (name === "grocery_list_price") return priceGroceryList(args, db, householdId, provider, store);
+  if (name === "grocery_list_price") return priceGroceryList(args, db, householdId, provider, store, defer);
 
   if (name === "supermarket_product_search") {
     const query = typeof args["query"] === "string" ? args["query"].trim() : "";
@@ -524,6 +495,8 @@ async function dispatch(
     const product = await provider.getProduct(storeId, productId);
     const link = { name: ingredient, provider: provider.id, productId: product.productId, label: productLabel(product) };
     await setIngredientProduct(db, householdId, link);
+    // Already fetched, so the first list doesn't have to ask again.
+    await saveCachedProduct(db, provider.id, storeId, productId, JSON.stringify(product), Date.now());
     const nutrition = await fillNutrition(db, householdId, ingredient, provider, product);
     return json({
       name: link.name,
@@ -543,9 +516,10 @@ export async function handleSupermarketTool(
   args: Record<string, unknown>,
   db: D1Database,
   householdId: string,
+  defer?: Defer,
 ): Promise<ToolResult> {
   try {
-    return await dispatch(name, args, db, householdId);
+    return await dispatch(name, args, db, householdId, defer);
   } catch (error) {
     console.error("Supermarket tool failed", { tool: name, error });
     return fail(error instanceof Error ? error.message : String(error));

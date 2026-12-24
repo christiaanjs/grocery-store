@@ -55,7 +55,7 @@ app.route("/integrations/google", googleRouter);
 
 // ── MCP endpoint ─────────────────────────────────────────────────────────
 
-app.post("/mcp", requireAuth, (c) => handleMcp(c.req.raw, c.env, c.get("userId")));
+app.post("/mcp", requireAuth, (c) => handleMcp(c.req.raw, c.env, c.get("userId"), (work) => c.executionCtx.waitUntil(work)));
 
 // ── Root ─────────────────────────────────────────────────────────────────
 

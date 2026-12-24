@@ -33,6 +33,9 @@ function priceDetail(line: PricedGroceryItem): string {
   if (line.card_required) parts.push("with card");
   if (line.multi_buy) parts.push(line.multi_buy);
   if (line.note) parts.push(line.note);
+  if (line.price_as_of) {
+    parts.push(`price from ${new Date(line.price_as_of).toLocaleDateString(undefined, { day: "numeric", month: "short" })}`);
+  }
   return parts.filter(Boolean).join(" · ");
 }
 

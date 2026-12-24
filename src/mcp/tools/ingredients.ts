@@ -1,5 +1,6 @@
 // The single view of an ingredient: its names, pantry entry, nutrition and product.
 import type { ToolDefinition, ToolResult } from "../../types.ts";
+import { lookupProducts, type Defer } from "../../supermarkets/price-cache.ts";
 import {
   getIngredientMacrosByName,
   listIngredientMacros,
@@ -106,6 +107,7 @@ async function getIngredient(
   args: Record<string, unknown>,
   db: D1Database,
   householdId: string,
+  defer?: Defer,
 ): Promise<ToolResult> {
   const asked = typeof args["name"] === "string" ? args["name"].trim() : "";
   if (asked === "") return fail("name is required");
@@ -128,16 +130,16 @@ async function getIngredient(
     if (!store) {
       priceNote = `No ${provider.name} store selected`;
     } else {
-      try {
-        const detail = await provider.getProduct(store.id, link.product_id);
+      const hit = (await lookupProducts(db, provider, store.id, [link.product_id], defer)).found.get(link.product_id);
+      if (hit) {
         Object.assign(product, {
-        size: detail.size,
-        store: store.name,
-        has_nutrition: usablePanel(detail) !== null,
-        ...toPriceFields(detail),
-      });
-      } catch (error) {
-        console.error("Price lookup failed", { productId: link.product_id, error });
+          size: hit.product.size,
+          store: store.name,
+          has_nutrition: usablePanel(hit.product) !== null,
+          ...toPriceFields(hit.product),
+        });
+        if (hit.asOf) priceNote = `Price from ${hit.asOf.slice(0, 10)}`;
+      } else {
         priceNote = "Couldn't get a price at this store";
       }
     }
@@ -161,9 +163,10 @@ export async function handleIngredientTool(
   args: Record<string, unknown>,
   db: D1Database,
   householdId: string,
+  defer?: Defer,
 ): Promise<ToolResult> {
   if (name === "ingredient_list") return listIngredients(db, householdId);
-  if (name === "ingredient_get") return getIngredient(args, db, householdId);
+  if (name === "ingredient_get") return getIngredient(args, db, householdId, defer);
 
   const aliases = strings(args["aliases"]);
   if (aliases.length === 0) return fail("aliases must be a non-empty array of names");

@@ -26,13 +26,10 @@ import { computeMealNutrition, zeroTotals } from "./nutrition.ts";
 import { savedStore } from "./supermarket.ts";
 import { DEFAULT_PROVIDER_ID, PROVIDERS, getProvider } from "../../supermarkets/index.ts";
 import { estimatePurchase, pieceSize, usedCost } from "../../supermarkets/pricing.ts";
-import type { ProductDetail, SupermarketProvider } from "../../supermarkets/types.ts";
+import { lookupProducts, type Defer } from "../../supermarkets/price-cache.ts";
 
 const FIELDS = Object.keys(zeroTotals()) as (keyof NutritionTotals)[];
 const MAX_MEALS = 31;
-// One request per product; Workers cap requests per invocation.
-const MAX_PRICE_LOOKUPS = 40;
-const PRICE_LOOKUP_BATCH = 6;
 
 interface PlanMeal {
   date: string;
@@ -194,31 +191,6 @@ async function loadMeals(
   }));
 }
 
-async function lookupProducts(
-  provider: SupermarketProvider,
-  storeId: string,
-  productIds: string[],
-): Promise<Map<string, ProductDetail>> {
-  const found = new Map<string, ProductDetail>();
-  const wanted = productIds.slice(0, MAX_PRICE_LOOKUPS);
-  for (let i = 0; i < wanted.length; i += PRICE_LOOKUP_BATCH) {
-    const batch = wanted.slice(i, i + PRICE_LOOKUP_BATCH);
-    const before = found.size;
-    await Promise.all(
-      batch.map(async (id) => {
-        try {
-          found.set(id, await provider.getProduct(storeId, id));
-        } catch (error) {
-          console.error("Price lookup failed", { productId: id, error });
-        }
-      }),
-    );
-    // A whole batch failing means the chain isn't answering: report nutrition without prices.
-    if (batch.length === PRICE_LOOKUP_BATCH && found.size === before) break;
-  }
-  return found;
-}
-
 // Per person for one meal. A field is incomplete when the sum is only a lower bound.
 async function mealNutrition(db: D1Database, householdId: string, meal: PlanMeal) {
   const { totals, found, partial, missing } = await computeMealNutrition(db, householdId, meal.ingredients);
@@ -239,7 +211,7 @@ function judge(value: number, { min, max }: NutrientRange, complete: boolean): "
 const rounded = (totals: NutritionTotals) =>
   Object.fromEntries(FIELDS.map((f) => [f, round(totals[f])])) as unknown as NutritionTotals;
 
-async function evaluate(args: Record<string, unknown>, db: D1Database, householdId: string): Promise<ToolResult> {
+async function evaluate(args: Record<string, unknown>, db: D1Database, householdId: string, defer?: Defer): Promise<ToolResult> {
   const providerId = args["provider"] ?? DEFAULT_PROVIDER_ID;
   const provider = typeof providerId === "string" ? getProvider(providerId) : undefined;
   if (!provider) return fail(`Unknown provider — use one of: ${PROVIDERS.map((p) => p.id).join(", ")}`);
@@ -262,8 +234,9 @@ async function evaluate(args: Record<string, unknown>, db: D1Database, household
   const names = [...new Map(meals.flatMap((m) => m.ingredients.map((i) => [known.key(i.name), known.display(i.name)]))).values()];
   const linkFor = (ingredient: string) => known.pick(ingredient, links, (l) => l.name)?.product_id;
   const productIds = [...new Set(names.flatMap((n) => linkFor(n) ?? []))];
-  const products = store ? await lookupProducts(provider, store.id, productIds) : new Map<string, ProductDetail>();
-  const productFor = (ingredient: string) => products.get(linkFor(ingredient) ?? "");
+  const products = store ? (await lookupProducts(db, provider, store.id, productIds, defer)).found : undefined;
+  const lookedUp = (ingredient: string) => products?.get(linkFor(ingredient) ?? "");
+  const productFor = (ingredient: string) => lookedUp(ingredient)?.product;
 
   const mealResults: {
     meal: PlanMeal;
@@ -317,6 +290,10 @@ async function evaluate(args: Record<string, unknown>, db: D1Database, household
   let total = 0;
   const unpriced: string[] = [];
   const notes: string[] = [];
+  const old = list.flatMap((item) => lookedUp(item.name)?.asOf ?? []).sort();
+  if (old.length > 0) {
+    notes.push(`${old.length} price${old.length === 1 ? " is" : "s are"} from an earlier check, the oldest on ${old[0]!.slice(0, 10)}`);
+  }
   for (const item of list) {
     const product = productFor(item.name);
     const purchase = product ? estimatePurchase(item, product, pieceFor(item.name)) : undefined;
@@ -366,7 +343,8 @@ export async function handlePlanTool(
   args: Record<string, unknown>,
   db: D1Database,
   householdId: string,
+  defer?: Defer,
 ): Promise<ToolResult> {
   if (name === "plan_targets_set") return setTargets(args, db, householdId);
-  return evaluate(args, db, householdId);
+  return evaluate(args, db, householdId, defer);
 }

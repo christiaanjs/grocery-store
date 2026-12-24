@@ -173,6 +173,8 @@ export interface PricedGroceryItem {
   quantity?: number;
   unit?: string;
   have?: number;
+  // When the price was fetched, set only if it is more than a day old.
+  price_as_of?: string;
   // Absent when no product is linked to this ingredient.
   product?: { product_id: string; label: string; url: string; size?: string };
   price?: number;

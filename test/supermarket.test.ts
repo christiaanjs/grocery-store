@@ -102,7 +102,7 @@ beforeAll(() => {
       });
     }
     const productId = url.split("/product/")[1] ?? "";
-    if (productId.startsWith("90")) {
+    if (productId.startsWith("90") || productId.startsWith("91")) {
       if (outage) {
         outageCalls++;
         return new Response("unavailable", { status: 503 });
@@ -234,6 +234,7 @@ describe("supermarket tools", () => {
       await data("supermarket_product_link", { name, product_id: `9${String(i).padStart(6, "0")}-EA-000` });
     }
     await data("meal_plan_set", { meals: [{ date, name: "all of them", ingredients: names.map((name) => ({ name })) }] });
+    await env.DB.exec("DELETE FROM product_cache");
     outage = true;
     const list = await data<{ priced: number; items: { note?: string }[] }>("grocery_list_price", {
       date_from: date,
@@ -246,6 +247,48 @@ describe("supermarket tools", () => {
     outageCalls = 0;
     await data("meal_plan_evaluate", { date_from: date, date_to: date });
     expect(outageCalls).toBe(6);
+    outage = false;
+  });
+
+  it("reuses a price for a day, then shows it dated while fetching a new one", async () => {
+    const date = "2027-05-02";
+    const productId = "9100000-EA-000";
+    await data("supermarket_product_link", { name: "cached thing", product_id: productId });
+    await data("meal_plan_set", { meals: [{ date, name: "cache", ingredients: [{ name: "cached thing" }] }] });
+    type List = { items: { cost?: number; price_as_of?: string; note?: string }[] };
+    const price = async () =>
+      (await data<List>("grocery_list_price", { date_from: date, date_to: date, include_keep_in_stock: false })).items[0]!;
+    const age = (days: number) =>
+      env.DB.prepare("UPDATE product_cache SET fetched_at = ? WHERE product_id = ?")
+        .bind(Date.now() - days * 86_400_000, productId)
+        .run();
+    const fetchedAt = async () =>
+      (await env.DB.prepare("SELECT fetched_at FROM product_cache WHERE product_id = ?").bind(productId).first<{ fetched_at: number }>())!
+        .fetched_at;
+
+    // Fresh: the chain isn't asked, so it being down doesn't matter.
+    outage = true;
+    outageCalls = 0;
+    expect(await price()).toMatchObject({ cost: 1 });
+    expect((await price()).price_as_of).toBeUndefined();
+    expect(outageCalls).toBe(0);
+
+    // A few days old, chain down: the old price, dated.
+    await age(3);
+    expect(await price()).toMatchObject({ cost: 1, price_as_of: expect.any(String) });
+    await vi.waitFor(() => expect(outageCalls).toBeGreaterThan(0));
+
+    // Chain back: the old price is served once more and replaced behind the response.
+    outage = false;
+    await age(3);
+    expect((await price()).price_as_of).toBeDefined();
+    await vi.waitFor(async () => expect(await fetchedAt()).toBeGreaterThan(Date.now() - 60_000));
+    expect((await price()).price_as_of).toBeUndefined();
+
+    // Too old to show.
+    outage = true;
+    await age(8);
+    expect(await price()).toMatchObject({ note: "Couldn't get a price at this store" });
     outage = false;
   });
 

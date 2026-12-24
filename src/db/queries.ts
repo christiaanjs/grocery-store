@@ -1062,3 +1062,43 @@ export async function removeIngredientAliases(
   const results = await db.batch(aliases.map((a) => remove.bind(householdId, nameKey(a))));
   return results.reduce((sum, r) => sum + r.meta.changes, 0);
 }
+
+// ── Supermarket price cache ──────────────────────────────────────────────
+
+export async function getCachedProducts(
+  db: D1Database,
+  provider: string,
+  storeId: string,
+  productIds: string[],
+): Promise<{ product_id: string; data: string; fetched_at: number }[]> {
+  const rows: { product_id: string; data: string; fetched_at: number }[] = [];
+  // D1 caps the parameters in one query at 100.
+  for (let i = 0; i < productIds.length; i += 90) {
+    const ids = productIds.slice(i, i + 90);
+    const result = await db
+      .prepare(
+        `SELECT product_id, data, fetched_at FROM product_cache WHERE provider = ? AND store_id = ? AND product_id IN (${ids.map(() => "?").join(", ")})`,
+      )
+      .bind(provider, storeId, ...ids)
+      .all<{ product_id: string; data: string; fetched_at: number }>();
+    rows.push(...result.results);
+  }
+  return rows;
+}
+
+export async function saveCachedProduct(
+  db: D1Database,
+  provider: string,
+  storeId: string,
+  productId: string,
+  data: string,
+  fetchedAt: number,
+): Promise<void> {
+  await db
+    .prepare(
+      `INSERT INTO product_cache (provider, store_id, product_id, data, fetched_at) VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT(provider, store_id, product_id) DO UPDATE SET data = excluded.data, fetched_at = excluded.fetched_at`,
+    )
+    .bind(provider, storeId, productId, data, fetchedAt)
+    .run();
+}
