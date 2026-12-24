@@ -1,3 +1,5 @@
+import type { MealSlot } from "../types/shared.ts";
+
 export type {
   User,
   Household,
@@ -7,6 +9,10 @@ export type {
   IngredientMacrosData,
   FoodLogEntryData,
   NutritionTotals,
+  MealSlot,
+  PlanTargets,
+  PlanEvaluation,
+  NutrientRange,
 } from "../types/shared.ts";
 
 // Maps directly to the meal_entries D1 row — ingredients/steps are raw JSON strings.
@@ -14,9 +20,11 @@ export interface MealEntry {
   id: string;
   household_id: string;
   date: string;
+  slot: MealSlot;
   name: string;
   ingredients: string | null;
   steps: string | null;
+  servings: number | null;
   created_at: number;
 }
 
@@ -38,6 +46,8 @@ export interface Env {
   ALLOWED_ORIGIN: string;
   ALLOW_ORIGIN_SUBDOMAINS: string;
   DEFAULT_OAUTH_PROVIDER?: string;
+  // "false" prices products one request at a time instead of in one batch.
+  PRICE_BATCH_LOOKUP?: string;
 }
 
 export interface Preference {
@@ -72,6 +82,13 @@ export interface IngredientMacros {
   saturated_fat_g: number | null;
   sodium_mg: number | null;
   updated_at: number;
+  source: string | null;
+  source_ref: string | null;
+  source_label: string | null;
+  unit_size: number | null;
+  unit_size_unit: string | null;
+  portion_size: number | null;
+  portion_unit: string | null;
 }
 
 export interface FoodLogEntry {
@@ -90,12 +107,15 @@ export interface FoodLogEntry {
   saturated_fat_g: number | null;
   sodium_mg: number | null;
   created_at: number;
+  missing_ingredients: string | null; // JSON-encoded string[]
+  partial_fields: string | null;      // JSON-encoded string[]
 }
 
 export interface MealFeedback {
   id: string;
   household_id: string;
   date: string;
+  slot: MealSlot;
   rating: number | null;
   notes: string | null;
   tags: string | null;          // JSON-encoded string[]

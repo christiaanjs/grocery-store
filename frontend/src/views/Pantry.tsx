@@ -1,5 +1,7 @@
+import { Fragment } from "preact";
 import { useState, useEffect, useRef } from "preact/hooks";
-import { listPantryItems, updatePantryItem, markItemsOut, deletePantryItem, type PantryItem } from "../api.ts";
+import { listPantryItems, updatePantryItem, markItemsOut, deletePantryItem, renamePantryItem, type PantryItem } from "../api.ts";
+import { IngredientDetails } from "./IngredientDetails.tsx";
 import { replaceUrl, type Filter } from "../hooks/useUrlState.ts";
 
 const DESKTOP_PAGE_SIZE = 25;
@@ -49,6 +51,7 @@ export function Pantry({ onAuthError, initialFilter, initialSearch, initialCateg
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editState, setEditState] = useState<EditState>({ name: "", category: "", quantity: "", unit: "", keep_in_stock: false });
   const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [detailsId, setDetailsId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [addingNew, setAddingNew] = useState(false);
   const [newItem, setNewItem] = useState<EditState>({ name: "", category: "", quantity: "", unit: "", keep_in_stock: false });
@@ -105,12 +108,13 @@ export function Pantry({ onAuthError, initialFilter, initialSearch, initialCateg
 
   async function saveEdit(item: PantryItem) {
     const newName = editState.name.trim() || item.name;
-    const nameChanged = newName.toLowerCase() !== item.name.toLowerCase();
-    if (nameChanged && items.some(i => i.id !== item.id && i.name.toLowerCase() === newName.toLowerCase())) {
+    if ( items.some(i => i.id !== item.id && i.name.toLowerCase() === newName.toLowerCase())) {
       setError(`An item named "${newName}" already exists`);
       return;
     }
     try {
+      // Renaming first keeps the item's nutrition and linked product with it.
+      if (newName !== item.name) await renamePantryItem(item.name, newName);
       const updated = await updatePantryItem({
         name: newName,
         category: editState.category || undefined,
@@ -119,15 +123,6 @@ export function Pantry({ onAuthError, initialFilter, initialSearch, initialCateg
         in_stock: item.in_stock === 1,
         keep_in_stock: editState.keep_in_stock,
       });
-      if (nameChanged) {
-        const { deleted } = await deletePantryItem(item.name);
-        if (!deleted) {
-          // Old row is gone or already cleaned up — reload to get consistent state
-          void load();
-          setEditingId(null);
-          return;
-        }
-      }
       setItems(prev => prev.filter(i => i.id !== item.id).concat(updated));
       setEditingId(null);
     } catch (err) {
@@ -338,7 +333,8 @@ export function Pantry({ onAuthError, initialFilter, initialSearch, initialCateg
             )}
             {categories.map(cat =>
               grouped[cat].map(item => (
-                <tr key={item.id} class={item.in_stock === 0 ? "out-of-stock" : ""}>
+                <Fragment key={item.id}>
+                <tr class={item.in_stock === 0 ? "out-of-stock" : ""}>
                   <td>
                     <input
                       type="checkbox"
@@ -369,7 +365,16 @@ export function Pantry({ onAuthError, initialFilter, initialSearch, initialCateg
                     </>
                   ) : (
                     <>
-                      <td>{item.name}</td>
+                      <td>
+                        <button
+                          type="button"
+                          class="pantry-name-btn"
+                          aria-expanded={detailsId === item.id}
+                          onClick={() => setDetailsId(detailsId === item.id ? null : item.id)}
+                        >
+                          {item.name}
+                        </button>
+                      </td>
                       <td>{item.category ? <span class="category-badge">{item.category}</span> : null}</td>
                       <td>{item.quantity ?? "—"}</td>
                       <td>{item.unit ?? "—"}</td>
@@ -391,6 +396,12 @@ export function Pantry({ onAuthError, initialFilter, initialSearch, initialCateg
                       </td>
                       <td>
                         <div class="row-actions">
+                          <button
+                            aria-expanded={detailsId === item.id}
+                            onClick={() => setDetailsId(detailsId === item.id ? null : item.id)}
+                          >
+                            Details
+                          </button>
                           <button onClick={() => startEdit(item)}>Edit</button>
                           <button class="btn-danger" onClick={() => void deleteItem(item)}>Delete</button>
                         </div>
@@ -398,6 +409,14 @@ export function Pantry({ onAuthError, initialFilter, initialSearch, initialCateg
                     </>
                   )}
                 </tr>
+                {detailsId === item.id && (
+                  <tr class="ingredient-details-row">
+                    <td colSpan={8}>
+                      <IngredientDetails name={item.name} onAuthError={onAuthError} />
+                    </td>
+                  </tr>
+                )}
+                </Fragment>
               ))
             )}
 

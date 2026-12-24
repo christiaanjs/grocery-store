@@ -1,7 +1,25 @@
-import type { Env, MealFeedback, MealIngredient, ToolDefinition, ToolResult } from "../../types.ts";
-import { getMealEntriesByDates, getMealEntries, getMealFeedbackForDate, listPantryItems, searchMeals, upsertMealFeedback } from "../../db/queries.ts";
+import type { Env, MealIngredient, ToolDefinition, ToolResult } from "../../types.ts";
+import {
+  getMealEntriesByDates,
+  getMealEntry,
+  getMealFeedback,
+  getMealFeedbackByDates,
+  listPantryItems,
+  mealSnapshot,
+  searchMeals,
+  upsertMealFeedback,
+  type MealKey,
+} from "../../db/queries.ts";
+import { resolveMealKey } from "./meals.ts";
+import { MEAL_SLOTS } from "../../../types/shared.ts";
 import { getVectorizeBindings, queryMealVectors, upsertMealVector } from "../../vectorize.ts";
 import type { MealSearchRow } from "../../db/queries.ts";
+
+const SLOT_SCHEMA = {
+  type: "string",
+  enum: [...MEAL_SLOTS],
+  description: "Which meal of the day. Defaults to the day's only meal, else dinner.",
+};
 
 export const FEEDBACK_TOOLS: ToolDefinition[] = [
   {
@@ -15,6 +33,7 @@ export const FEEDBACK_TOOLS: ToolDefinition[] = [
           type: "string",
           description: "ISO date of the meal (e.g. '2026-05-07').",
         },
+        slot: SLOT_SCHEMA,
         rating: {
           type: "integer",
           description: "Rating from 1 (poor) to 5 (excellent).",
@@ -41,6 +60,7 @@ export const FEEDBACK_TOOLS: ToolDefinition[] = [
       type: "object",
       properties: {
         date: { type: "string", description: "ISO date of the meal (e.g. '2026-05-07')." },
+        slot: SLOT_SCHEMA,
       },
       required: ["date"],
     },
@@ -101,7 +121,7 @@ export const FEEDBACK_TOOLS: ToolDefinition[] = [
 
 function formatSearchResults(rows: MealSearchRow[]): Record<string, unknown>[] {
   return rows.map((row) => {
-    const result: Record<string, unknown> = { date: row.date, name: row.name };
+    const result: Record<string, unknown> = { date: row.date, slot: row.slot, name: row.name };
     if (row.ingredients) result["ingredients"] = JSON.parse(row.ingredients) as MealIngredient[];
     if (row.steps) result["steps"] = JSON.parse(row.steps) as string[];
     if (row.rating !== null || row.notes || row.tags || row.meal_snapshot) {
@@ -116,57 +136,21 @@ function formatSearchResults(rows: MealSearchRow[]): Record<string, unknown>[] {
   });
 }
 
-// Fetches meals and feedback for the given vector-ranked dates, applies rating/tag filters,
-// and returns results in the same order as `dates` (i.e. descending semantic relevance).
-async function filterByDates(
-  db: D1Database,
-  householdId: string,
-  dates: string[],
-  opts: { minRating?: number; maxRating?: number; tag?: string },
-): Promise<MealSearchRow[]> {
-  const mealRows = await getMealEntriesByDates(db, householdId, dates);
-  if (mealRows.length === 0) return [];
-
-  const placeholders = mealRows.map(() => "?").join(", ");
-  const feedbackRows = (
-    await db
-      .prepare(`SELECT * FROM meal_feedback WHERE household_id = ? AND date IN (${placeholders})`)
-      .bind(householdId, ...mealRows.map((m) => m.date))
-      .all<MealFeedback>()
-  ).results;
-
-  const feedbackByDate = new Map<string, MealFeedback[]>();
-  for (const fb of feedbackRows) {
-    const list = feedbackByDate.get(fb.date) ?? [];
-    list.push(fb);
-    feedbackByDate.set(fb.date, list);
-  }
-
-  const mealByDate = new Map(mealRows.map((m) => [m.date, m]));
-  const results: MealSearchRow[] = [];
-
-  for (const date of dates) {
-    const meal = mealByDate.get(date);
-    if (!meal) continue;
-
-    const currentSnapshotJson = JSON.stringify({ name: meal.name, ingredients: meal.ingredients, steps: meal.steps });
-    const fb = (feedbackByDate.get(date) ?? []).find((f) => f.meal_snapshot === currentSnapshotJson) ?? null;
-
-    if (opts.minRating !== undefined) {
-      if (fb?.rating == null || fb.rating < opts.minRating) continue;
-    }
-    if (opts.maxRating !== undefined) {
-      if (fb?.rating == null || fb.rating > opts.maxRating) continue;
-    }
-    if (opts.tag) {
-      if (!fb?.tags) continue;
-      try {
-        if (!(JSON.parse(fb.tags) as string[]).includes(opts.tag)) continue;
-      } catch { continue; }
-    }
-
-    results.push({
-      date: meal.date,
+// The meals at the given keys with their current feedback, in the order given.
+async function rankedMeals(db: D1Database, householdId: string, keys: MealKey[]): Promise<MealSearchRow[]> {
+  const dates = [...new Set(keys.map((k) => k.date))];
+  const [meals, feedback] = await Promise.all([
+    getMealEntriesByDates(db, householdId, dates),
+    getMealFeedbackByDates(db, householdId, dates),
+  ]);
+  return keys.flatMap(({ date, slot }) => {
+    const meal = meals.find((m) => m.date === date && m.slot === slot);
+    if (!meal) return [];
+    const snapshot = mealSnapshot(meal);
+    const fb = feedback.find((f) => f.date === date && f.slot === slot && f.meal_snapshot === snapshot);
+    return [{
+      date,
+      slot,
       name: meal.name,
       ingredients: meal.ingredients,
       steps: meal.steps,
@@ -174,10 +158,31 @@ async function filterByDates(
       notes: fb?.notes ?? null,
       tags: fb?.tags ?? null,
       meal_snapshot: fb?.meal_snapshot ?? null,
-    });
-  }
+    }];
+  });
+}
 
-  return results;
+// Fetches the vector-ranked meals and applies rating/tag filters,
+// keeping the order of `keys` (i.e. descending semantic relevance).
+async function filterByKeys(
+  db: D1Database,
+  householdId: string,
+  keys: MealKey[],
+  opts: { minRating?: number; maxRating?: number; tag?: string },
+): Promise<MealSearchRow[]> {
+  return (await rankedMeals(db, householdId, keys)).filter((row) => {
+    if (opts.minRating !== undefined && (row.rating === null || row.rating < opts.minRating)) return false;
+    if (opts.maxRating !== undefined && (row.rating === null || row.rating > opts.maxRating)) return false;
+    if (opts.tag) {
+      if (!row.tags) return false;
+      try {
+        if (!(JSON.parse(row.tags) as string[]).includes(opts.tag)) return false;
+      } catch {
+        return false;
+      }
+    }
+    return true;
+  });
 }
 
 export async function handleFeedbackTool(
@@ -209,16 +214,18 @@ export async function handleFeedbackTool(
         };
       }
 
-      const mealExists = await getMealEntries(env.DB, householdId, args["date"], args["date"]);
-      if (mealExists.length === 0) {
+      const key = await resolveMealKey(env.DB, householdId, args["date"], args["slot"]);
+      if (typeof key === "string") return { content: [{ type: "text", text: key }], isError: true };
+      const meal = await getMealEntry(env.DB, householdId, key);
+      if (!meal) {
         return {
-          content: [{ type: "text", text: `No meal set for ${args["date"]} — add a meal first before recording feedback` }],
+          content: [{ type: "text", text: `No meal set for ${key.date} (${key.slot}) — add a meal first before recording feedback` }],
           isError: true,
         };
       }
 
-      const saved = await upsertMealFeedback(env.DB, householdId, args["date"], { rating, notes, tags });
-      const data: Record<string, unknown> = { date: saved.date };
+      const saved = await upsertMealFeedback(env.DB, householdId, key, { rating, notes, tags });
+      const data: Record<string, unknown> = { date: saved.date, slot: saved.slot };
       if (saved.meal_snapshot !== null) data["meal_snapshot"] = JSON.parse(saved.meal_snapshot);
       if (saved.rating !== null) data["rating"] = saved.rating;
       if (saved.notes !== null) data["notes"] = saved.notes;
@@ -228,8 +235,7 @@ export async function handleFeedbackTool(
       if (tags !== undefined) {
         const vb = getVectorizeBindings(env);
         if (vb) {
-          const meal = mealExists[0]!;
-          upsertMealVector(vb.index, householdId, meal.date, vb.ai, meal.name, meal.ingredients, tags).catch(
+          upsertMealVector(vb.index, householdId, meal, vb.ai, meal.name, meal.ingredients, tags).catch(
             (err) => console.error("Failed to re-embed meal vector after tag update:", err),
           );
         }
@@ -242,11 +248,13 @@ export async function handleFeedbackTool(
       if (typeof args["date"] !== "string") {
         return { content: [{ type: "text", text: "date is required" }], isError: true };
       }
-      const fb = await getMealFeedbackForDate(env.DB, householdId, args["date"]);
+      const key = await resolveMealKey(env.DB, householdId, args["date"], args["slot"]);
+      if (typeof key === "string") return { content: [{ type: "text", text: key }], isError: true };
+      const fb = await getMealFeedback(env.DB, householdId, key);
       if (!fb) {
         return { content: [{ type: "text", text: "null" }] };
       }
-      const data: Record<string, unknown> = { date: fb.date };
+      const data: Record<string, unknown> = { date: fb.date, slot: fb.slot };
       if (fb.rating !== null) data["rating"] = fb.rating;
       if (fb.notes !== null) data["notes"] = fb.notes;
       if (fb.tags !== null) data["tags"] = JSON.parse(fb.tags) as string[];
@@ -273,12 +281,12 @@ export async function handleFeedbackTool(
 
       const vb = getVectorizeBindings(env);
       if (query && vb) {
-        const dates = await queryMealVectors(vb.index, householdId, vb.ai, query);
-        if (dates.length === 0) {
+        const keys = await queryMealVectors(vb.index, householdId, vb.ai, query);
+        if (keys.length === 0) {
           // Vectorize returned no candidates (index empty or eventual consistency) — keyword fallback.
           rows = await searchMeals(env.DB, householdId, { query, minRating, maxRating, tag });
         } else {
-          rows = await filterByDates(env.DB, householdId, dates, { minRating, maxRating, tag });
+          rows = await filterByKeys(env.DB, householdId, keys, { minRating, maxRating, tag });
         }
       } else {
         rows = await searchMeals(env.DB, householdId, { query, minRating, maxRating, tag });
@@ -306,51 +314,21 @@ export async function handleFeedbackTool(
       }
 
       const pantryQuery = pantryItems.map((i) => i.name).join(", ");
-      const dates = await queryMealVectors(vb.index, householdId, vb.ai, pantryQuery, 20);
-      if (dates.length === 0) {
-        return { content: [{ type: "text", text: "[]" }] };
-      }
-
-      const mealRows = await getMealEntriesByDates(env.DB, householdId, dates);
-      if (mealRows.length === 0) {
-        return { content: [{ type: "text", text: "[]" }] };
-      }
-
-      const placeholders = mealRows.map(() => "?").join(", ");
-      const feedbackRows = (
-        await env.DB
-          .prepare(`SELECT * FROM meal_feedback WHERE household_id = ? AND date IN (${placeholders})`)
-          .bind(householdId, ...mealRows.map((m) => m.date))
-          .all<MealFeedback>()
-      ).results;
-
-      const feedbackByDate = new Map<string, MealFeedback[]>();
-      for (const fb of feedbackRows) {
-        const list = feedbackByDate.get(fb.date) ?? [];
-        list.push(fb);
-        feedbackByDate.set(fb.date, list);
-      }
+      const keys = await queryMealVectors(vb.index, householdId, vb.ai, pantryQuery, 20);
+      const ranked = await rankedMeals(env.DB, householdId, keys);
 
       const pantryNames = new Set(pantryItems.map((i) => i.name.toLowerCase()));
-      const mealByDate = new Map(mealRows.map((m) => [m.date, m]));
       const suggestions: Record<string, unknown>[] = [];
 
-      for (const date of dates) {
+      for (const meal of ranked) {
         if (suggestions.length >= limit) break;
-        const meal = mealByDate.get(date);
-        if (!meal) continue;
 
-        const currentSnapshotJson = JSON.stringify({ name: meal.name, ingredients: meal.ingredients, steps: meal.steps });
-        const fb = (feedbackByDate.get(date) ?? []).find((f) => f.meal_snapshot === currentSnapshotJson) ?? null;
+        if (minRating !== undefined && (meal.rating === null || meal.rating < minRating)) continue;
 
-        if (minRating !== undefined) {
-          if (fb?.rating == null || fb.rating < minRating) continue;
-        }
-
-        const suggestion: Record<string, unknown> = { date: meal.date, name: meal.name };
-        if (fb?.rating != null) suggestion["rating"] = fb.rating;
-        if (fb?.tags) {
-          try { suggestion["tags"] = JSON.parse(fb.tags) as string[]; } catch { /* skip */ }
+        const suggestion: Record<string, unknown> = { date: meal.date, slot: meal.slot, name: meal.name };
+        if (meal.rating !== null) suggestion["rating"] = meal.rating;
+        if (meal.tags) {
+          try { suggestion["tags"] = JSON.parse(meal.tags) as string[]; } catch { /* skip */ }
         }
 
         if (meal.ingredients) {

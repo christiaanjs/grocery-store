@@ -14,7 +14,7 @@
 
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { EMBEDDING_MODEL, buildMealText } from "../src/embedding-config.ts";
+import { EMBEDDING_MODEL, buildMealText, mealVectorId } from "../src/embedding-config.ts";
 
 // ── CLI args ──────────────────────────────────────────────────────────────
 
@@ -124,6 +124,7 @@ async function cfFetch(path: string, init: RequestInit = {}): Promise<unknown> {
 interface D1Row {
   household_id: string;
   date: string;
+  slot: string;
   name: string;
   ingredients: string | null;
 }
@@ -187,18 +188,18 @@ async function run(): Promise<void> {
   console.log();
 
   const rows = await d1Query(
-    "SELECT household_id, date, name, ingredients FROM meal_entries ORDER BY date DESC",
+    "SELECT household_id, date, slot, name, ingredients FROM meal_entries ORDER BY date DESC",
   );
   console.log(`Found ${rows.length} meal entries`);
 
   if (rows.length === 0) return;
 
-  const allIds = rows.map((r) => `${r.household_id}:${r.date}`);
+  const allIds = rows.map((r) => mealVectorId(r.household_id, r.date, r.slot));
   const existingIds = replace ? new Set<string>() : await getExistingIds(allIds);
   console.log(`Skipping ${existingIds.size} already-embedded meals`);
   console.log();
 
-  const toEmbed = rows.filter((r) => !existingIds.has(`${r.household_id}:${r.date}`));
+  const toEmbed = rows.filter((r) => !existingIds.has(mealVectorId(r.household_id, r.date, r.slot)));
   let processed = 0;
   let failed = 0;
 
@@ -228,9 +229,9 @@ async function run(): Promise<void> {
         continue;
       }
       vectors.push({
-        id: `${row.household_id}:${row.date}`,
+        id: mealVectorId(row.household_id, row.date, row.slot),
         values,
-        metadata: { household_id: row.household_id, date: row.date },
+        metadata: { household_id: row.household_id, date: row.date, slot: row.slot },
       });
       processed++;
     }

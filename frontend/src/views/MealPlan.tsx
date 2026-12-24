@@ -7,7 +7,7 @@ import dayGridPlugin from "@fullcalendar/daygrid";
 import interactionPlugin from "@fullcalendar/interaction";
 import type { DateClickArg } from "@fullcalendar/interaction";
 import type { DatesSetArg, EventClickArg, EventInput, EventDropArg } from "@fullcalendar/core";
-import { getMealPlan, setMeals, deleteMeals, getMealFeedback, setMealFeedback, logMealToFoodLog, type MealEntryData, type MealIngredient, type MealFeedback } from "../api.ts";
+import { getMealPlan, setMeals, deleteMeals, moveMeal, MEAL_SLOTS, type MealSlot, getMealFeedback, setMealFeedback, logMealToFoodLog, type MealEntryData, type MealFeedback } from "../api.ts";
 import { replaceUrl, inferInitialView, localDateStr } from "../hooks/useUrlState.ts";
 
 interface Props {
@@ -16,8 +16,15 @@ interface Props {
   initialTo?: string;
 }
 
+const slotOf = (meal: MealEntryData): MealSlot => meal.slot ?? "dinner";
+const slotLabel = (slot: MealSlot) => slot[0]!.toUpperCase() + slot.slice(1);
+// The slot offered for a new meal: dinner first, as most plans start there.
+const NEW_SLOT_ORDER: MealSlot[] = ["dinner", "lunch", "breakfast", "snack"];
+
 interface ModalState {
   date: string;
+  // Slots already used that day.
+  taken: MealSlot[];
   existing: MealEntryData | null;
 }
 
@@ -29,11 +36,12 @@ interface FormIngredient {
 
 function toCalendarEvents(meals: MealEntryData[]): EventInput[] {
   return meals.map(m => ({
-    id: m.date,
-    title: m.name,
+    id: `${m.date}|${slotOf(m)}`,
+    title: slotOf(m) === "dinner" ? m.name : `${slotLabel(slotOf(m))} · ${m.name}`,
     start: m.date,
     allDay: true,
-    extendedProps: { meal: m },
+    classNames: [`meal-slot--${slotOf(m)}`],
+    extendedProps: { meal: m, slotIndex: MEAL_SLOTS.indexOf(slotOf(m)) },
   }));
 }
 
@@ -41,6 +49,11 @@ export function MealPlan({ onAuthError, initialFrom, initialTo }: Props) {
   const [meals, setMealsState] = useState<MealEntryData[]>([]);
   const [modal, setModal] = useState<ModalState | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [range, setRange] = useState<{ from: string; to: string } | null>(null);
+
+  async function reload(from: string, to: string) {
+    setMealsState(await getMealPlan(from, to));
+  }
 
   // ── Load meals whenever the visible date range changes ─────────────────
 
@@ -57,8 +70,10 @@ export function MealPlan({ onAuthError, initialFrom, initialTo }: Props) {
     });
     setError(null);
     try {
-      const data = await getMealPlan(startStr.slice(0, 10), endStr.slice(0, 10));
-      setMealsState(data);
+      const from = startStr.slice(0, 10);
+      const to = endStr.slice(0, 10);
+      setRange({ from, to });
+      await reload(from, to);
     } catch (err) {
       onAuthError(err);
       setError(err instanceof Error ? err.message : "Failed to load meals");
@@ -68,28 +83,11 @@ export function MealPlan({ onAuthError, initialFrom, initialTo }: Props) {
   // ── Drag-and-drop: move or swap ────────────────────────────────────────
 
   async function onEventDrop({ event, oldEvent, revert }: EventDropArg) {
-    const newDate = event.startStr.slice(0, 10);
-    const oldDate = (oldEvent.startStr ?? "").slice(0, 10);
-    const draggedMeal = (event.extendedProps as { meal: MealEntryData }).meal;
-    const occupant = meals.find(m => m.date === newDate && m.date !== oldDate);
-
-    // Pass all changes as one list — backend applies them atomically via db.batch().
-    // Swap: two full entries with flipped dates. Move: one full entry + {date: oldDate} to clear.
-    const updates: Array<MealEntryData | { date: string }> = [
-      { date: newDate, name: draggedMeal.name, ingredients: draggedMeal.ingredients, steps: draggedMeal.steps },
-    ];
-    if (occupant) {
-      updates.push({ date: oldDate, name: occupant.name, ingredients: occupant.ingredients, steps: occupant.steps });
-    } else {
-      updates.push({ date: oldDate });
-    }
-
+    const meal = (oldEvent.extendedProps as { meal: MealEntryData }).meal;
+    const slot = slotOf(meal);
     try {
-      const saved = await setMeals(updates);
-      setMealsState(prev => {
-        const next = prev.filter(m => m.date !== newDate && m.date !== oldDate);
-        return [...next, ...saved];
-      });
+      await moveMeal({ date: meal.date, slot }, { date: event.startStr.slice(0, 10), slot });
+      if (range) await reload(range.from, range.to);
     } catch (err) {
       revert();
       onAuthError(err);
@@ -99,31 +97,38 @@ export function MealPlan({ onAuthError, initialFrom, initialTo }: Props) {
 
   // ── Open modal for adding / editing ───────────────────────────────────
 
+  const takenOn = (date: string) => meals.filter(m => m.date === date).map(slotOf);
+
+  // Clicking the day adds a meal; clicking a meal edits it.
   function onDateClick({ dateStr }: DateClickArg) {
-    const existing = meals.find(m => m.date === dateStr) ?? null;
-    setModal({ date: dateStr, existing });
+    const taken = takenOn(dateStr);
+    // A full day has nothing to add, so open its dinner.
+    const full = NEW_SLOT_ORDER.every(s => taken.includes(s));
+    const existing = full ? meals.find(m => m.date === dateStr && slotOf(m) === "dinner") ?? null : null;
+    setModal({ date: dateStr, taken, existing });
   }
 
   function onEventClick({ event }: EventClickArg) {
     const meal = (event.extendedProps as { meal: MealEntryData }).meal;
-    setModal({ date: meal.date, existing: meal });
+    setModal({ date: meal.date, taken: takenOn(meal.date), existing: meal });
   }
 
   // ── Save from modal ───────────────────────────────────────────────────
 
   async function onModalSave(
-    entry: { date: string; name: string; ingredients: MealIngredient[]; steps: string[] },
+    entry: MealEntryData & { slot: MealSlot },
     feedback: { rating?: number; notes?: string; tags?: string[] } | null,
   ) {
     try {
-      const [saved] = await setMeals([entry]);
-      setMealsState(prev => {
-        const next = prev.filter(m => m.date !== entry.date);
-        return [...next, saved];
-      });
+      const { date, slot } = entry;
+      const previous = modal?.existing;
+      // Changing the slot is a move, so the rating goes with the meal.
+      if (previous && slotOf(previous) !== slot) await moveMeal({ date, slot: slotOf(previous) }, { date, slot });
+      await setMeals([entry]);
       if (feedback && (feedback.rating !== undefined || feedback.notes || feedback.tags?.length)) {
-        await setMealFeedback({ date: entry.date, ...feedback });
+        await setMealFeedback({ date, slot, ...feedback });
       }
+      if (range) await reload(range.from, range.to);
       setModal(null);
     } catch (err) {
       onAuthError(err);
@@ -131,10 +136,10 @@ export function MealPlan({ onAuthError, initialFrom, initialTo }: Props) {
     }
   }
 
-  async function onModalDelete(date: string) {
+  async function onModalDelete(date: string, slot: MealSlot) {
     try {
-      await deleteMeals([date]);
-      setMealsState(prev => prev.filter(m => m.date !== date));
+      await deleteMeals([date], slot);
+      setMealsState(prev => prev.filter(m => m.date !== date || slotOf(m) !== slot));
       setModal(null);
     } catch (err) {
       onAuthError(err);
@@ -153,6 +158,7 @@ export function MealPlan({ onAuthError, initialFrom, initialTo }: Props) {
         headerToolbar={{ left: "prev,next today", center: "title", right: "dayGridMonth,dayGridWeek" }}
         editable={true}
         events={toCalendarEvents(meals)}
+        eventOrder="slotIndex"
         datesSet={onDatesSet}
         eventDrop={onEventDrop}
         dateClick={onDateClick}
@@ -163,6 +169,7 @@ export function MealPlan({ onAuthError, initialFrom, initialTo }: Props) {
       {modal && (
         <MealModal
           date={modal.date}
+          taken={modal.taken}
           existing={modal.existing}
           onSave={onModalSave}
           onDelete={onModalDelete}
@@ -178,14 +185,19 @@ export function MealPlan({ onAuthError, initialFrom, initialTo }: Props) {
 
 interface MealModalProps {
   date: string;
+  taken: MealSlot[];
   existing: MealEntryData | null;
-  onSave: (entry: { date: string; name: string; ingredients: MealIngredient[]; steps: string[] }, feedback: { rating?: number; notes?: string; tags?: string[] } | null) => void;
-  onDelete: (date: string) => void;
+  onSave: (entry: MealEntryData & { slot: MealSlot }, feedback: { rating?: number; notes?: string; tags?: string[] } | null) => void;
+  onDelete: (date: string, slot: MealSlot) => void;
   onClose: () => void;
   onAuthError: (err: unknown) => void;
 }
 
-function MealModal({ date, existing, onSave, onDelete, onClose, onAuthError }: MealModalProps) {
+function MealModal({ date, taken, existing, onSave, onDelete, onClose, onAuthError }: MealModalProps) {
+  const savedSlot = existing ? slotOf(existing) : null;
+  const [slot, setSlot] = useState<MealSlot>(savedSlot ?? NEW_SLOT_ORDER.find(s => !taken.includes(s)) ?? "dinner");
+  const [servings, setServings] = useState(existing?.servings != null ? String(existing.servings) : "");
+  const [portions, setPortions] = useState("1");
   const [name, setName] = useState(existing?.name ?? "");
   const [ingredients, setIngredients] = useState<FormIngredient[]>(() => {
     if (!existing?.ingredients?.length) return [{ name: "", quantity: "", unit: "" }];
@@ -208,9 +220,10 @@ function MealModal({ date, existing, onSave, onDelete, onClose, onAuthError }: M
     setLogStatus("loading");
     setLogMessage(null);
     try {
-      const result = await logMealToFoodLog(date);
+      const result = await logMealToFoodLog(date, { slot: savedSlot!, portions: Number(portions) || 1 });
       const logged = result.entries[0];
       let msg = logged ? `Logged — ${Math.round(logged.calories)} cal` : "Logged";
+      if (result.portion) msg += `. ${result.portion.startsWith("No servings") ? "No servings saved, so this is the whole recipe" : result.portion}`;
       if (result.missing_macros_for && result.missing_macros_for.length > 0) {
         msg += ` (no stored macros for: ${result.missing_macros_for.join(", ")})`;
       }
@@ -225,7 +238,7 @@ function MealModal({ date, existing, onSave, onDelete, onClose, onAuthError }: M
 
   useEffect(() => {
     if (!existing) return;
-    getMealFeedback(date)
+    getMealFeedback(date, slotOf(existing))
       .then(fb => {
         if (fb) {
           setFeedback(fb);
@@ -254,7 +267,17 @@ function MealModal({ date, existing, onSave, onDelete, onClose, onAuthError }: M
     const feedbackPayload = (fbRating !== undefined || fbNotes.trim() || tags.length)
       ? { rating: fbRating, notes: fbNotes.trim() || undefined, tags: tags.length ? tags : undefined }
       : null;
-    onSave({ date, name: name.trim(), ingredients: cleanedIngredients, steps: cleanedSteps }, feedbackPayload);
+    onSave(
+      {
+        date,
+        slot,
+        name: name.trim(),
+        servings: Number(servings) > 0 ? Number(servings) : null,
+        ingredients: cleanedIngredients,
+        steps: cleanedSteps,
+      },
+      feedbackPayload,
+    );
   }
 
   const STARS = [1, 2, 3, 4, 5];
@@ -263,6 +286,28 @@ function MealModal({ date, existing, onSave, onDelete, onClose, onAuthError }: M
     <div class="modal-backdrop" onClick={e => { if (e.target === e.currentTarget) onClose(); }}>
       <div class="modal">
         <h2>{existing ? "Edit meal" : "Add meal"} — {date}</h2>
+
+        <div class="meal-slot-row">
+          <label>
+            Meal
+            <select value={slot} onChange={e => setSlot((e.target as HTMLSelectElement).value as MealSlot)}>
+              {MEAL_SLOTS.map(s => (
+                <option key={s} value={s} disabled={s !== savedSlot && taken.includes(s)}>{slotLabel(s)}</option>
+              ))}
+            </select>
+          </label>
+          <label>
+            Serves
+            <input
+              type="number"
+              min="0"
+              step="any"
+              placeholder="default"
+              value={servings}
+              onInput={e => setServings((e.target as HTMLInputElement).value)}
+            />
+          </label>
+        </div>
 
         <label>Meal name</label>
         <input
@@ -273,7 +318,7 @@ function MealModal({ date, existing, onSave, onDelete, onClose, onAuthError }: M
           autofocus
         />
 
-        <label>Ingredients</label>
+        <label>Ingredients (for the whole recipe)</label>
         {ingredients.map((ing, idx) => (
           <div key={idx} class="ingredient-row">
             <input
@@ -321,6 +366,16 @@ function MealModal({ date, existing, onSave, onDelete, onClose, onAuthError }: M
 
         {existing && !!existing.ingredients?.length && (
           <div class="meal-log-section">
+            <label class="meal-portions">
+              Servings eaten
+              <input
+                type="number"
+                min="0"
+                step="any"
+                value={portions}
+                onInput={e => setPortions((e.target as HTMLInputElement).value)}
+              />
+            </label>
             <button
               type="button"
               class="btn-secondary"
@@ -371,7 +426,7 @@ function MealModal({ date, existing, onSave, onDelete, onClose, onAuthError }: M
 
         <div class="modal-footer">
           {existing && (
-            <button class="btn-danger" onClick={() => onDelete(date)}>Delete</button>
+            <button class="btn-danger" onClick={() => onDelete(date, savedSlot!)}>Delete</button>
           )}
           <button class="btn-secondary" onClick={onClose}>Cancel</button>
           <button class="btn-primary" onClick={handleSave} disabled={!name.trim()}>

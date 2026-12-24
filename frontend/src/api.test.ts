@@ -7,7 +7,7 @@ vi.mock("./auth.ts", () => ({
 }));
 
 import { getValidToken, clearTokens } from "./auth.ts";
-import { getMealPlan, listPantryItems, markItemsOut, deletePantryItem, getMealFeedback, setMealFeedback, AuthError } from "./api.ts";
+import { getMealPlan, listPantryItems, markItemsOut, deletePantryItem, getMealFeedback, setMealFeedback, AuthError, setSupermarketStore } from "./api.ts";
 
 // ── Helpers ───────────────────────────────────────────────────────────────
 
@@ -206,5 +206,20 @@ describe("setMealFeedback", () => {
   it("throws AuthError on HTTP 401", async () => {
     mockFetch({}, 401);
     await expect(setMealFeedback({ date: "2026-05-07", rating: 3 })).rejects.toThrow(AuthError);
+  });
+});
+
+// ── Supermarket store ─────────────────────────────────────────────────────
+
+describe("supermarket store", () => {
+  beforeEach(() => {
+    vi.mocked(getValidToken).mockResolvedValue("test-token");
+  });
+
+  it("saves the chosen store through the MCP tool", async () => {
+    mockFetch(mcpOk(JSON.stringify({ store: { id: "s1", name: "New World Metro" } })));
+    await setSupermarketStore("s1");
+    const body = JSON.parse(vi.mocked(fetch).mock.calls[0]![1]!.body as string) as { params: unknown };
+    expect(body.params).toEqual({ name: "supermarket_store_set", arguments: { store_id: "s1" } });
   });
 });

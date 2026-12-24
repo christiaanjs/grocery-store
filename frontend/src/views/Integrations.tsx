@@ -7,6 +7,7 @@ import {
   submitManualMasterToken,
   type IntegrationStatus,
 } from "../api.ts";
+import { SupermarketStoreCard } from "./SupermarketStore.tsx";
 
 interface CallbackResult {
   type: "success" | "error";
@@ -379,6 +380,8 @@ export function Integrations({ onAuthError }: { onAuthError: (err: unknown) => v
           </div>
         </div>
       )}
+
+      <SupermarketStoreCard onAuthError={onAuthError} />
     </div>
   );
 }

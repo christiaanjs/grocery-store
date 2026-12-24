@@ -22,6 +22,7 @@ remote = true
 ENABLE_OAUTH = "true"
 ALLOWED_ORIGIN = "https://grocery-store-frontend.pages.dev"
 DEFAULT_OAUTH_PROVIDER = "github"
+PRICE_BATCH_LOOKUP = "true"
 
 # Secrets (never put values here — set via: wrangler secret put <NAME>)
 # DEV_TOKEN
@@ -56,6 +57,7 @@ ENABLE_OAUTH = "true"
 ALLOWED_ORIGIN = "https://grocery-store-frontend-staging.pages.dev"
 ALLOW_ORIGIN_SUBDOMAINS = "true"
 DEFAULT_OAUTH_PROVIDER = "github"
+PRICE_BATCH_LOOKUP = "true"
 
 # Secrets for staging (set via: wrangler secret put <NAME> --env staging)
 # GITHUB_CLIENT_ID

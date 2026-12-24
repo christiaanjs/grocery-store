@@ -99,12 +99,14 @@ describe("tools/list", () => {
       "pantry_list",
       "pantry_update",
       "pantry_mark_out",
+      "pantry_rename",
       "pantry_delete",
       "pantry_bulk_update",
       "pantry_list_categories",
       "meal_plan_get",
       "meal_plan_set",
       "meal_plan_delete",
+      "meal_plan_move",
       "preferences_list",
       "preferences_set",
       "preferences_delete",
@@ -120,6 +122,20 @@ describe("tools/list", () => {
       "food_log_get",
       "food_log_delete",
       "food_log_log_meal",
+      "supermarket_store_list",
+      "supermarket_store_set",
+      "supermarket_product_search",
+      "supermarket_product_get",
+      "supermarket_macros_import",
+      "supermarket_product_link",
+      "supermarket_product_unlink",
+      "grocery_list_price",
+      "plan_targets_set",
+      "meal_plan_evaluate",
+      "ingredient_list",
+      "ingredient_get",
+      "ingredient_merge",
+      "ingredient_unmerge",
     ]);
   });
 
@@ -665,10 +681,10 @@ describe("grocery_list", () => {
     expect(milk?.unit).toBe("ml");
   });
 
-  it("merges same-name ingredients with different units, dropping quantity/unit", async () => {
+  it("merges same-name ingredients with different units, dropping quantity/unit when they can't convert", async () => {
     await resultText(89, "meal_plan_set", {
       meals: [{ date: TUE, name: "pancakes", ingredients: [
-        { name: "milk", quantity: 1, unit: "cup" },
+        { name: "milk", quantity: 1, unit: "can" },
         { name: "milk", quantity: 150, unit: "ml" },
       ] }],
     });

@@ -200,10 +200,12 @@ CREATE TABLE pantry_items (
   updated_at INTEGER NOT NULL
 );
 
-CREATE TABLE meal_plans (
+CREATE TABLE meal_entries (
   id TEXT PRIMARY KEY,
   household_id TEXT NOT NULL REFERENCES households(id),
   date TEXT NOT NULL,           -- ISO date (YYYY-MM-DD)
+  slot TEXT NOT NULL,           -- breakfast | lunch | dinner | snack
+  servings REAL,
   name TEXT NOT NULL,
   ingredients TEXT,             -- JSON-encoded MealIngredient[]
   steps TEXT,                   -- JSON-encoded string[]
@@ -211,7 +213,7 @@ CREATE TABLE meal_plans (
 );
 
 CREATE INDEX idx_pantry_household ON pantry_items(household_id);
-CREATE INDEX idx_meals_household_date ON meal_plans(household_id, date);
+CREATE INDEX idx_meal_entries_household_date ON meal_entries(household_id, date);
 ```
 
 ---
@@ -234,9 +236,58 @@ Add new tools in `src/mcp/tools/`. Each file exports a `definition` (JSON Schema
 | Tool | Description |
 |------|-------------|
 | `meal_plan_get` | Get meals for a date range |
-| `meal_plan_set` | Set or update meals for specific days |
+| `meal_plan_set` | Set, update or clear meals (one per date and slot) |
 | `meal_plan_delete` | Remove meals for specific days |
+| `meal_plan_move` | Move or swap a meal, with its rating |
 | `meal_plan_suggest` | (future) Suggest meals based on what's in the pantry |
+
+A day holds one meal per slot (`breakfast`, `lunch`, `dinner` — the default — `snack`). An update keeps the ingredients, steps and servings it leaves out. Ratings are per date, slot and meal version, so move meals with `meal_plan_move`, not by clearing and re-adding them.
+
+`servings` is how many people a recipe feeds: `food_log_log_meal` logs `portions / servings` of it and `meal_plan_evaluate` reports per person. It falls back to the servings saved with the targets, then 1.
+
+### Quantities and units
+
+Units are defined once in `types/units.ts`: mass, volume (including NZ tsp/tbsp/cup), counts (clove, slice…) and packs (can, jar, bunch…). Meals reject other units. The grocery list converts within a family and, for an in-stock item with a smaller pantry quantity, lists the shortfall (`quantity`) and what's on hand (`have`).
+
+### Ingredients and their names
+
+Pantry items, meal ingredients, product links and nutrition profiles each store a name. `ingredient_aliases` says which names are the same ingredient, and every lookup goes through `IngredientNames` (`types/ingredients.ts`, loaded with `loadIngredientNames`) — never compare ingredient names directly. A merge rewrites nothing, so `ingredient_unmerge` reverses it. Records under the main name win over those under an alias. `pantry_rename` keeps the old name as an alias. Linking a product also imports its nutrition when the ingredient has none; when the product lists none, the tools say how to add it and the details panel offers manual entry or copying another product's.
+
+Tools: `ingredient_list` (with possible duplicates), `ingredient_get`, `ingredient_merge`, `ingredient_unmerge`. The Pantry tab's details panel uses them.
+
+### Plan evaluation
+
+`plan_targets_set` saves per-person daily nutrient ranges, a weekly budget and default servings (preference `nutrition_targets`). `meal_plan_evaluate` scores a draft (`meals`, unsaved) or the saved plan against them (`src/mcp/tools/plan.ts`). The web app's Targets tab edits the targets and evaluates the saved plan. A target is `unknown` when missing values could change the answer, and so is the budget when something is unpriced.
+
+### Supermarket tools
+
+Product, ingredient and nutrition search. Every tool takes an optional `provider` (default `newworld`).
+
+| Tool | Description |
+|------|-------------|
+| `supermarket_store_list` | Find stores |
+| `supermarket_store_set` | Save the household's store (preference `supermarket_store:<provider>`) |
+| `supermarket_product_search` | Search with prices, optionally with nutrition for the top 5 |
+| `supermarket_product_get` | Ingredients, allergens, nutrition panel, barcode |
+| `supermarket_macros_import` | Save a product's panel to `ingredient_macros` |
+| `supermarket_product_link` / `_unlink` | Set which product an ingredient is bought as (`ingredient_products`) |
+| `grocery_list_price` | Grocery list with per-item cost and total |
+
+Search fetches up to 50 results and reorders them (`src/supermarkets/rank.ts`), because the chain orders by popularity and staples end up below flavoured or baby products.
+
+Food log entries record what was left out (`missing_ingredients`, `partial_fields`), and day responses list `incomplete` totals — never report an unknown macro as a real zero. `ingredient_macros.unit_size` (one egg = 46 g) converts between counts and weight (`types/units.ts`, shared with the web app so its logging preview matches the server).
+
+Prices come through `src/supermarkets/price-cache.ts` (table `product_cache`, per store, shared by all households). Under a day old, a price is reused; up to 7 days, it is shown dated (`price_as_of`) and refetched after the response (`waitUntil`); older or missing ones are fetched first. With `PRICE_BATCH_LOOKUP` not `"false"` (the default) the provider's `getPrices` fetches them 50 per request (New World `decorateProducts`, which has no nutrition); otherwise one request per product (at most 40), stopping once a whole batch of them fails. Product details, search and nutrition import are always live. Foodstuffs' `price` field is the shelf price: card specials and multi-buys come from `promotions`. Pack counts are estimated in `src/supermarkets/pricing.ts`; when units can't be compared it assumes one pack and says so.
+
+The saved store is per household and used automatically; users can also pick it in the web app (Integrations tab).
+
+`ingredient_macros.portion_size` is the usual serving (the default when logging without a quantity); `serving_size` is only what the values are quoted per. Imports take it from the pack's serving size.
+
+Imported profiles feed `food_log_add` and `food_log_log_meal`, and record their origin in `ingredient_macros.source*` (`source` is the provider id). A manual `ingredient_macros_set` that changes the values clears it. Fresh produce and meat often have no panel.
+
+**Providers** live in `src/supermarkets/`. To add a chain, implement `SupermarketProvider` (`types.ts`) and add it to `PROVIDERS` in `index.ts`; the tools need no changes. The provider maps its API into the shared shapes (money in dollars, nutrition per 100g/ml and per serving) and validates its own store and product ids.
+
+The only provider is New World (`foodstuffs.ts`), using Foodstuffs' unofficial anonymous API: undocumented and can change without notice. Shapes follow the Foodstuffs provider in `trundler-mcp`; the guest token is a plain `POST /api/user/get-current-user`, so no `curl` is needed. Pak'nSave runs the same platform, so it should only need another banner config (untested).
 
 ---
 
