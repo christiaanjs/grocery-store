@@ -1,7 +1,7 @@
 import type { GroceryItem, MealIngredient } from "../../../types/shared.ts";
 import type { MealEntry, PantryItem, ToolDefinition, ToolResult } from "../../types.ts";
 import { getMealEntries, listPantryItems, loadIngredientNames } from "../../db/queries.ts";
-import { IngredientNames } from "../../ingredients.ts";
+import { IngredientNames } from "../../../types/ingredients.ts";
 
 function currentWeekStart(): string {
   const now = new Date();

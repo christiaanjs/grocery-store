@@ -7,11 +7,14 @@ import {
   setIngredientMacros,
   deleteIngredientMacros,
   logMealToFoodLog,
+  listIngredients,
   type FoodLogEntryData,
   type IngredientMacrosData,
   type NutritionTotals,
 } from "../api.ts";
 import { localDateStr } from "../hooks/useUrlState.ts";
+import { findProfile, loggableNames, namesFrom, previewEntry, type KnownIngredient } from "../logging.ts";
+import { unitOptions } from "../../../types/units.ts";
 
 const MEAL_CATEGORIES = ["breakfast", "lunch", "dinner", "snack"];
 
@@ -45,7 +48,7 @@ interface EntryFormState {
 
 const EMPTY_ENTRY_FORM: EntryFormState = {
   name: "",
-  meal_category: "other",
+  meal_category: "",
   quantity: "",
   unit: "",
   calories: "",
@@ -112,6 +115,7 @@ export function Nutrition({ onAuthError }: Props) {
 
   // ── Macros library state ─────────────────────────────────────────────────
   const [macrosLibrary, setMacrosLibrary] = useState<IngredientMacrosData[]>([]);
+  const [ingredients, setIngredients] = useState<KnownIngredient[]>([]);
   const [macrosLoading, setMacrosLoading] = useState(true);
   const [macrosError, setMacrosError] = useState<string | null>(null);
   const [macroForm, setMacroForm] = useState<MacroFormState>(EMPTY_MACRO_FORM);
@@ -148,6 +152,10 @@ export function Nutrition({ onAuthError }: Props) {
 
   useEffect(() => { void loadDay(); }, [loadDay]);
   useEffect(() => { void loadMacros(); }, [loadMacros]);
+  // Other names only widen the suggestions, so the form still works if this fails.
+  useEffect(() => {
+    listIngredients().then(r => setIngredients(r.ingredients)).catch(onAuthError);
+  }, [onAuthError]);
 
   async function handleAddEntry(e: Event) {
     e.preventDefault();
@@ -278,6 +286,13 @@ export function Nutrition({ onAuthError }: Props) {
     }
   }
 
+  const names = namesFrom(ingredients);
+  const profile = findProfile(form.name, macrosLibrary, names);
+  const units = profile
+    ? unitOptions({ serving_unit: profile.serving_unit, unit_size: profile.unit_size ?? null, unit_size_unit: profile.unit_size_unit ?? null })
+    : ["g", "ml", "count"];
+  const preview = profile && !manualCalories ? previewEntry(profile, form.quantity, form.unit) : null;
+
   // A "≥" marks a total that some entry had no value for.
   const atLeast = (field: keyof NutritionTotals) => (incomplete[field] ? "≥" : "");
   const incompleteNames = [...new Set(Object.values(incomplete).flat())];
@@ -388,40 +403,89 @@ export function Nutrition({ onAuthError }: Props) {
 
           <form class="nutrition-add-form" onSubmit={handleAddEntry}>
             <datalist id="macro-name-options">
-              {macrosLibrary.map(m => <option key={m.name} value={m.name} />)}
+              {loggableNames(macrosLibrary, names).map(n => <option key={n} value={n} />)}
             </datalist>
             <datalist id="meal-category-options">
               {MEAL_CATEGORIES.map(c => <option key={c} value={c} />)}
             </datalist>
+            <datalist id="unit-options">
+              {units.map(u => <option key={u} value={u} />)}
+            </datalist>
             <div class="nutrition-form-row">
-              <input
-                type="text"
-                list="macro-name-options"
-                placeholder="Ingredient or meal name"
-                value={form.name}
-                onInput={e => setForm(s => ({ ...s, name: (e.target as HTMLInputElement).value }))}
-                required
-              />
-              <input
-                type="text"
-                list="meal-category-options"
-                placeholder="Meal (e.g. breakfast)"
-                value={form.meal_category}
-                onInput={e => setForm(s => ({ ...s, meal_category: (e.target as HTMLInputElement).value }))}
-              />
-              <input
-                type="number"
-                placeholder="Qty"
-                value={form.quantity}
-                onInput={e => setForm(s => ({ ...s, quantity: (e.target as HTMLInputElement).value }))}
-              />
-              <input
-                type="text"
-                placeholder="Unit"
-                value={form.unit}
-                onInput={e => setForm(s => ({ ...s, unit: (e.target as HTMLInputElement).value }))}
-              />
+              <label class="nutrition-inline-label">
+                Food
+                <input
+                  type="text"
+                  list="macro-name-options"
+                  placeholder="Ingredient or meal name"
+                  value={form.name}
+                  onInput={e => setForm(s => ({ ...s, name: (e.target as HTMLInputElement).value }))}
+                  required
+                />
+              </label>
+              <label class="nutrition-inline-label">
+                Meal
+                <input
+                  type="text"
+                  list="meal-category-options"
+                  placeholder="other"
+                  value={form.meal_category}
+                  onInput={e => setForm(s => ({ ...s, meal_category: (e.target as HTMLInputElement).value }))}
+                />
+              </label>
+              <label class="nutrition-inline-label">
+                Quantity
+                <input
+                  type="number"
+                  min="0"
+                  step="any"
+                  placeholder={profile && !manualCalories ? "1 serving" : ""}
+                  value={form.quantity}
+                  onInput={e => setForm(s => ({ ...s, quantity: (e.target as HTMLInputElement).value }))}
+                />
+              </label>
+              <label class="nutrition-inline-label">
+                Unit
+                <input
+                  type="text"
+                  list="unit-options"
+                  value={form.unit}
+                  onInput={e => setForm(s => ({ ...s, unit: (e.target as HTMLInputElement).value }))}
+                />
+              </label>
             </div>
+            {profile && (
+              <div class="nutrition-suggestions">
+                <span>
+                  Stored per {profile.serving_size} {profile.serving_unit}
+                  {profile.unit_size ? ` · one is ${profile.unit_size} ${profile.unit_size_unit ?? "g"}` : ""}
+                </span>
+                {units.map(u => (
+                  <button
+                    key={u}
+                    type="button"
+                    class={`filter-btn${form.unit === u ? " active" : ""}`}
+                    aria-pressed={form.unit === u}
+                    onClick={() => setForm(s => ({ ...s, unit: u }))}
+                  >
+                    {u}
+                  </button>
+                ))}
+              </div>
+            )}
+            {preview && (
+              <p class={preview.ok ? "nutrition-preview" : "inline-error"} aria-live="polite">
+                {preview.text}
+              </p>
+            )}
+            {!profile && !manualCalories && !macrosLoading && form.name.trim() && (
+              <p class="nutrition-form-hint">
+                No stored nutrition for this.{" "}
+                <button type="button" class="grocery-product-btn" onClick={() => setManualCalories(true)}>
+                  Enter calories manually
+                </button>
+              </p>
+            )}
             <label class="nutrition-manual-toggle">
               <input
                 type="checkbox"
@@ -481,12 +545,7 @@ export function Nutrition({ onAuthError }: Props) {
                 />
               </div>
             )}
-            {!manualCalories && (
-              <p class="nutrition-form-hint">
-                Leave quantity blank to log a full serving, based on the stored macros for this name.
-              </p>
-            )}
-            <button type="submit" class="btn-primary" disabled={adding || !form.name.trim()}>
+            <button type="submit" class="btn-primary" disabled={adding || !form.name.trim() || preview?.ok === false}>
               {adding ? "Logging…" : "Log entry"}
             </button>
           </form>

@@ -338,3 +338,6 @@ export const renamePantryItem = (name: string, newName: string) =>
 
 export const importProductNutrition = (name: string, productId: string) =>
   mcpCall<IngredientMacrosData>("supermarket_macros_import", { name, product_id: productId, overwrite: true });
+
+export const listIngredients = () =>
+  mcpCall<{ ingredients: { name: string; aliases: string[] }[] }>("ingredient_list", {});

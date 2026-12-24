@@ -9,7 +9,7 @@ import {
   mergeIngredientNames,
   removeIngredientAliases,
 } from "../../db/queries.ts";
-import { nameKey } from "../../ingredients.ts";
+import { nameKey } from "../../../types/ingredients.ts";
 import { toMacrosData } from "./nutrition.ts";
 import { savedStore, toPriceFields } from "./supermarket.ts";
 import { DEFAULT_PROVIDER_ID, PROVIDERS, getProvider } from "../../supermarkets/index.ts";

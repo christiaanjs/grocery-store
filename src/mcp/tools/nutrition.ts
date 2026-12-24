@@ -9,7 +9,7 @@ import {
   listIngredientMacros,
   upsertIngredientMacros,
 } from "../../db/queries.ts";
-import { convertQuantity } from "./units.ts";
+import { convertQuantity } from "../../../types/units.ts";
 
 function currentWeekStart(): string {
   const now = new Date();

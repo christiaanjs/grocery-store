@@ -240,7 +240,7 @@ Add new tools in `src/mcp/tools/`. Each file exports a `definition` (JSON Schema
 
 ### Ingredients and their names
 
-Pantry items, meal ingredients, product links and nutrition profiles each store a name. `ingredient_aliases` says which names are the same ingredient, and every lookup goes through `IngredientNames` (`src/ingredients.ts`, loaded with `loadIngredientNames`) — never compare ingredient names directly. A merge rewrites nothing, so `ingredient_unmerge` reverses it. Records under the main name win over those under an alias. `pantry_rename` keeps the old name as an alias. Linking a product also imports its nutrition when the ingredient has none.
+Pantry items, meal ingredients, product links and nutrition profiles each store a name. `ingredient_aliases` says which names are the same ingredient, and every lookup goes through `IngredientNames` (`types/ingredients.ts`, loaded with `loadIngredientNames`) — never compare ingredient names directly. A merge rewrites nothing, so `ingredient_unmerge` reverses it. Records under the main name win over those under an alias. `pantry_rename` keeps the old name as an alias. Linking a product also imports its nutrition when the ingredient has none.
 
 Tools: `ingredient_list` (with possible duplicates), `ingredient_get`, `ingredient_merge`, `ingredient_unmerge`. The Pantry tab's details panel uses them.
 
@@ -264,7 +264,7 @@ Product, ingredient and nutrition search. Every tool takes an optional `provider
 
 Search fetches up to 50 results and reorders them (`src/supermarkets/rank.ts`), because the chain orders by popularity and staples end up below flavoured or baby products.
 
-Food log entries record what was left out (`missing_ingredients`, `partial_fields`), and day responses list `incomplete` totals — never report an unknown macro as a real zero. `ingredient_macros.unit_size` (one egg = 46 g) converts between counts and weight (`src/mcp/tools/units.ts`).
+Food log entries record what was left out (`missing_ingredients`, `partial_fields`), and day responses list `incomplete` totals — never report an unknown macro as a real zero. `ingredient_macros.unit_size` (one egg = 46 g) converts between counts and weight (`types/units.ts`, shared with the web app so its logging preview matches the server).
 
 Only product links are stored. `grocery_list_price` looks prices up live, one request per linked item (at most 40), so specials are current. Foodstuffs' `price` field is the shelf price: card specials and multi-buys come from `promotions`. Pack counts are estimated in `src/supermarkets/pricing.ts`; when units can't be compared it assumes one pack and says so.
 

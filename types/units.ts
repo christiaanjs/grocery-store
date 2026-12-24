@@ -25,13 +25,31 @@ export interface MeasuredProfile {
   unit_size_unit: string | null;
 }
 
-// Converts `quantity` into the profile's serving unit. A quantity with no unit is
-// already in that unit, except for by-weight profiles with a known piece size, where it
-// is a count ("2 eggs"). Returns null when it can't be converted safely.
+const isMeasured = (unit: string) => unit in MASS_TO_GRAMS || unit in VOLUME_TO_ML;
+
+/**
+ * The unit a bare number means for this profile: its own unit, except for by-weight
+ * profiles with a known piece size, where it is a count ("2 eggs").
+ */
+export function assumedUnit(profile: MeasuredProfile): string {
+  const unit = profile.serving_unit.trim().toLowerCase();
+  return isMeasured(unit) && profile.unit_size ? "count" : unit;
+}
+
+/** The units worth suggesting for a profile, all of which convert. */
+export function unitOptions(profile: MeasuredProfile): string[] {
+  const unit = profile.serving_unit.trim().toLowerCase();
+  const family = (u: string) => (u in MASS_TO_GRAMS ? ["g", "kg"] : u in VOLUME_TO_ML ? ["ml", "l"] : []);
+  const size = profile.unit_size ? profile.unit_size_unit : null;
+  if (isMeasured(unit)) return [...family(unit), ...(size && family(unit).includes(size) ? ["count"] : [])];
+  return [unit, ...(size && COUNT_UNITS.has(unit) ? family(size) : [])];
+}
+
+// Converts `quantity` into the profile's serving unit. Returns null when it can't be
+// converted safely.
 export function convertQuantity(quantity: number, unit: string | undefined, profile: MeasuredProfile): number | null {
   const to = profile.serving_unit.trim().toLowerCase();
-  const measured = to in MASS_TO_GRAMS || to in VOLUME_TO_ML;
-  const from = unit?.trim().toLowerCase() || (measured && profile.unit_size ? "count" : to);
+  const from = unit?.trim().toLowerCase() || assumedUnit(profile);
   if (from === to || (COUNT_UNITS.has(from) && COUNT_UNITS.has(to))) return quantity;
   const direct = metric(quantity, from, to);
   if (direct !== null) return direct;

@@ -8,7 +8,7 @@ import {
   renamePantryItem,
   upsertPantryItem,
 } from "../../db/queries.ts";
-import { nameKey } from "../../ingredients.ts";
+import { nameKey } from "../../../types/ingredients.ts";
 
 export const PANTRY_TOOLS: ToolDefinition[] = [
   {

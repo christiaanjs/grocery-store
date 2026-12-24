@@ -1,6 +1,6 @@
 import type { FoodLogEntry, IngredientMacros, MealEntry, MealFeedback, MealIngredient, PantryItem, Preference, PreferenceHistory, User } from "../types.ts";
 
-import { IngredientNames, nameKey } from "../ingredients.ts";
+import { IngredientNames, nameKey } from "../../types/ingredients.ts";
 
 // ── Users / households ───────────────────────────────────────────────────
 
