@@ -125,6 +125,7 @@ export function IngredientDetails({ name, onAuthError }: Props) {
           <>
             <p class="grocery-price-note">
               Per {nutrition.serving_size} {nutrition.serving_unit} ·{" "}
+              {nutrition.portion_size ? `usual serving ${nutrition.portion_size} ${nutrition.portion_unit} · ` : ""}
               {nutrition.source_label ? `from ${nutrition.source_label}` : "entered manually"}
             </p>
             <dl class="ingredient-nutrients">

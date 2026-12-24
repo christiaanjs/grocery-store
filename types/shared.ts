@@ -62,6 +62,9 @@ export interface IngredientMacrosData {
   // Size of one piece, so counts and weights can be converted.
   unit_size?: number;
   unit_size_unit?: string;
+  // The amount usually eaten: the default when logging.
+  portion_size?: number;
+  portion_unit?: string;
 }
 
 export interface FoodLogEntryData {

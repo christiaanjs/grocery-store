@@ -77,6 +77,8 @@ export interface IngredientMacros {
   source_label: string | null;
   unit_size: number | null;
   unit_size_unit: string | null;
+  portion_size: number | null;
+  portion_unit: string | null;
 }
 
 export interface FoodLogEntry {

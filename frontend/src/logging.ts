@@ -40,8 +40,13 @@ export function previewEntry(
   quantity: string,
   unit: string,
 ): { ok: boolean; text: string } {
+  // A blank quantity means the usual serving, as on the server.
+  if (quantity.trim() === "" && profile.portion_size) {
+    quantity = String(profile.portion_size);
+    unit = profile.portion_unit ?? profile.serving_unit;
+  }
   let ratio = 1;
-  let amount = "1 serving";
+  let amount = `${profile.serving_size} ${profile.serving_unit}`;
   if (quantity.trim() !== "") {
     const measured = toMeasured(profile);
     const used = unit.trim() || assumedUnit(measured);
@@ -62,4 +67,26 @@ export function previewEntry(
     ...macros.map(([label, value]) => (value === null ? `${label} unknown` : `${round(value * ratio)} g ${label}`)),
   ];
   return { ok: true, text: `${amount}: ${parts.join(" · ")}` };
+}
+
+export interface Amount {
+  quantity: string;
+  unit: string;
+}
+
+/**
+ * Fills the form with the profile's usual serving, without overwriting anything typed:
+ * only blank fields, or ones still holding the previous prefill, change.
+ */
+export function prefill(
+  current: Amount,
+  previous: Amount,
+  profile: IngredientMacrosData | undefined,
+): { form: Amount; applied: Amount } {
+  const applied = profile?.portion_size
+    ? { quantity: String(profile.portion_size), unit: profile.portion_unit ?? profile.serving_unit }
+    : { quantity: "", unit: "" };
+  const untouched = current.quantity === previous.quantity && current.unit === previous.unit;
+  const blank = current.quantity === "" && current.unit === "";
+  return untouched || blank ? { form: applied, applied } : { form: current, applied: { quantity: "", unit: "" } };
 }

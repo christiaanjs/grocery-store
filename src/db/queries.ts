@@ -726,7 +726,9 @@ export async function upsertIngredientMacros(
     sodiumMg?: number | null;
     unitSize?: number | null;
     unitSizeUnit?: "g" | "ml";
-    // Omit for manual entry, which clears any provenance from an earlier import.
+    portionSize?: number | null;
+    portionUnit?: string;
+    // Omit for manual entry, which clears import provenance if it changes the nutrition.
     source?: { source: string; ref: string; label: string };
   },
 ): Promise<IngredientMacros> {
@@ -744,16 +746,31 @@ export async function upsertIngredientMacros(
   const unitSize = macros.unitSize !== undefined ? macros.unitSize : existing?.unit_size ?? null;
   const unitSizeUnit = unitSize === null ? null : macros.unitSizeUnit ?? existing?.unit_size_unit ?? "g";
 
-  const source = macros.source?.source ?? null;
-  const sourceRef = macros.source?.ref ?? null;
-  const sourceLabel = macros.source?.label ?? null;
+  const portionSize = macros.portionSize !== undefined ? macros.portionSize : existing?.portion_size ?? null;
+  const portionUnit = portionSize === null ? null : macros.portionUnit ?? existing?.portion_unit ?? servingUnit;
+
+  // Editing only a serving or piece size leaves the values as imported.
+  const sameNutrition =
+    existing !== null &&
+    existing.serving_size === servingSize &&
+    existing.serving_unit === servingUnit &&
+    existing.calories === macros.calories &&
+    existing.protein_g === proteinG &&
+    existing.carbs_g === carbsG &&
+    existing.fat_g === fatG &&
+    existing.fiber_g === fiberG &&
+    existing.saturated_fat_g === saturatedFatG &&
+    existing.sodium_mg === sodiumMg;
+  const source = macros.source?.source ?? (sameNutrition ? existing.source : null);
+  const sourceRef = macros.source?.ref ?? (sameNutrition ? existing.source_ref : null);
+  const sourceLabel = macros.source?.label ?? (sameNutrition ? existing.source_label : null);
 
   if (existing) {
     await db
       .prepare(
-        "UPDATE ingredient_macros SET serving_size = ?, serving_unit = ?, calories = ?, protein_g = ?, carbs_g = ?, fat_g = ?, fiber_g = ?, saturated_fat_g = ?, sodium_mg = ?, updated_at = ?, source = ?, source_ref = ?, source_label = ?, unit_size = ?, unit_size_unit = ? WHERE id = ?",
+        "UPDATE ingredient_macros SET serving_size = ?, serving_unit = ?, calories = ?, protein_g = ?, carbs_g = ?, fat_g = ?, fiber_g = ?, saturated_fat_g = ?, sodium_mg = ?, updated_at = ?, source = ?, source_ref = ?, source_label = ?, unit_size = ?, unit_size_unit = ?, portion_size = ?, portion_unit = ? WHERE id = ?",
       )
-      .bind(servingSize, servingUnit, macros.calories, proteinG, carbsG, fatG, fiberG, saturatedFatG, sodiumMg, now, source, sourceRef, sourceLabel, unitSize, unitSizeUnit, existing.id)
+      .bind(servingSize, servingUnit, macros.calories, proteinG, carbsG, fatG, fiberG, saturatedFatG, sodiumMg, now, source, sourceRef, sourceLabel, unitSize, unitSizeUnit, portionSize, portionUnit, existing.id)
       .run();
     return {
       ...existing,
@@ -772,6 +789,8 @@ export async function upsertIngredientMacros(
       source_label: sourceLabel,
       unit_size: unitSize,
       unit_size_unit: unitSizeUnit,
+      portion_size: portionSize,
+      portion_unit: portionUnit,
     };
   }
 
@@ -779,9 +798,9 @@ export async function upsertIngredientMacros(
   const id = crypto.randomUUID();
   await db
     .prepare(
-      "INSERT INTO ingredient_macros (id, household_id, name, serving_size, serving_unit, calories, protein_g, carbs_g, fat_g, fiber_g, saturated_fat_g, sodium_mg, updated_at, source, source_ref, source_label, unit_size, unit_size_unit) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      "INSERT INTO ingredient_macros (id, household_id, name, serving_size, serving_unit, calories, protein_g, carbs_g, fat_g, fiber_g, saturated_fat_g, sodium_mg, updated_at, source, source_ref, source_label, unit_size, unit_size_unit, portion_size, portion_unit) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
-    .bind(id, householdId, storedName, servingSize, servingUnit, macros.calories, proteinG, carbsG, fatG, fiberG, saturatedFatG, sodiumMg, now, source, sourceRef, sourceLabel, unitSize, unitSizeUnit)
+    .bind(id, householdId, storedName, servingSize, servingUnit, macros.calories, proteinG, carbsG, fatG, fiberG, saturatedFatG, sodiumMg, now, source, sourceRef, sourceLabel, unitSize, unitSizeUnit, portionSize, portionUnit)
     .run();
 
   return {
@@ -803,6 +822,8 @@ export async function upsertIngredientMacros(
     source_label: sourceLabel,
     unit_size: unitSize,
     unit_size_unit: unitSizeUnit,
+    portion_size: portionSize,
+    portion_unit: portionUnit,
   };
 }
 

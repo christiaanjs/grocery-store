@@ -86,7 +86,9 @@ CREATE TABLE ingredient_macros (
   source_ref TEXT,              -- supermarket product id
   source_label TEXT,            -- brand, name and size of that product
   unit_size REAL,               -- size of one piece, e.g. 46 for an egg
-  unit_size_unit TEXT           -- 'g' or 'ml'
+  unit_size_unit TEXT,          -- 'g' or 'ml'
+  portion_size REAL,            -- amount usually eaten, the logging default
+  portion_unit TEXT
 );
 
 CREATE TABLE food_log_entries (

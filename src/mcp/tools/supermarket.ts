@@ -232,6 +232,11 @@ async function savePanel(
     fiberG: panel.fiber_g,
     saturatedFatG: panel.saturated_fat_g,
     sodiumMg: panel.sodium_mg,
+    ...(basis === "per_serving"
+      ? { portionSize: 1, portionUnit: "count" }
+      : product.nutrition.per_serving
+        ? { portionSize: product.nutrition.per_serving.serving_size, portionUnit: product.nutrition.per_serving.serving_unit }
+        : {}),
     // One serving of a per_serving import is one piece; weighed goods list a typical piece weight.
     ...(basis === "per_serving"
       ? { unitSize: panel.serving_size, unitSizeUnit: panel.serving_unit }
@@ -309,6 +314,8 @@ async function importMacros(
     source_label: macros.source_label,
     unit_size: macros.unit_size,
     unit_size_unit: macros.unit_size_unit,
+    portion_size: macros.portion_size,
+    portion_unit: macros.portion_unit,
   });
 }
 

@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from "preact/hooks";
+import { useState, useEffect, useCallback, useRef } from "preact/hooks";
 import {
   getFoodLogDay,
   addFoodLogEntries,
@@ -13,7 +13,7 @@ import {
   type NutritionTotals,
 } from "../api.ts";
 import { localDateStr } from "../hooks/useUrlState.ts";
-import { findProfile, loggableNames, namesFrom, previewEntry, type KnownIngredient } from "../logging.ts";
+import { findProfile, loggableNames, namesFrom, prefill, previewEntry, type KnownIngredient } from "../logging.ts";
 import { unitOptions } from "../../../types/units.ts";
 
 const MEAL_CATEGORIES = ["breakfast", "lunch", "dinner", "snack"];
@@ -72,6 +72,8 @@ interface MacroFormState {
   saturated_fat_g: string;
   sodium_mg: string;
   unit_size: string;
+  portion_size: string;
+  portion_unit: string;
 }
 
 const EMPTY_MACRO_FORM: MacroFormState = {
@@ -86,6 +88,8 @@ const EMPTY_MACRO_FORM: MacroFormState = {
   saturated_fat_g: "",
   sodium_mg: "",
   unit_size: "",
+  portion_size: "",
+  portion_unit: "",
 };
 
 interface Props {
@@ -249,6 +253,8 @@ export function Nutrition({ onAuthError }: Props) {
         saturated_fat_g: macroForm.saturated_fat_g ? Number(macroForm.saturated_fat_g) : null,
         sodium_mg: macroForm.sodium_mg ? Number(macroForm.sodium_mg) : null,
         unit_size: macroForm.unit_size ? Number(macroForm.unit_size) : null,
+        portion_size: macroForm.portion_size ? Number(macroForm.portion_size) : null,
+        portion_unit: macroForm.portion_unit.trim() || macroForm.serving_unit.trim() || undefined,
       });
       setMacroForm(EMPTY_MACRO_FORM);
       setEditingMacro(null);
@@ -273,6 +279,8 @@ export function Nutrition({ onAuthError }: Props) {
       saturated_fat_g: m.saturated_fat_g != null ? String(m.saturated_fat_g) : "",
       sodium_mg: m.sodium_mg != null ? String(m.sodium_mg) : "",
       unit_size: m.unit_size != null ? String(m.unit_size) : "",
+      portion_size: m.portion_size != null ? String(m.portion_size) : "",
+      portion_unit: m.portion_unit ?? "",
     });
   }
 
@@ -292,6 +300,15 @@ export function Nutrition({ onAuthError }: Props) {
     ? unitOptions({ serving_unit: profile.serving_unit, unit_size: profile.unit_size ?? null, unit_size_unit: profile.unit_size_unit ?? null })
     : ["g", "ml", "count"];
   const preview = profile && !manualCalories ? previewEntry(profile, form.quantity, form.unit) : null;
+
+  // Choosing a food fills in its usual serving.
+  const prefilled = useRef({ quantity: "", unit: "" });
+  const portionKey = profile ? `${profile.name}|${profile.portion_size ?? ""}|${profile.portion_unit ?? ""}` : "";
+  useEffect(() => {
+    const next = prefill({ quantity: form.quantity, unit: form.unit }, prefilled.current, profile);
+    prefilled.current = next.applied;
+    setForm(s => ({ ...s, ...next.form }));
+  }, [portionKey]);
 
   // A "≥" marks a total that some entry had no value for.
   const atLeast = (field: keyof NutritionTotals) => (incomplete[field] ? "≥" : "");
@@ -439,7 +456,7 @@ export function Nutrition({ onAuthError }: Props) {
                   type="number"
                   min="0"
                   step="any"
-                  placeholder={profile && !manualCalories ? "1 serving" : ""}
+                  placeholder={profile && !manualCalories ? String(profile.serving_size) : ""}
                   value={form.quantity}
                   onInput={e => setForm(s => ({ ...s, quantity: (e.target as HTMLInputElement).value }))}
                 />
@@ -608,7 +625,7 @@ export function Nutrition({ onAuthError }: Props) {
               />
               <input
                 type="number"
-                placeholder="Serving size"
+                placeholder="Values are per"
                 value={macroForm.serving_size}
                 onInput={e => setMacroForm(s => ({ ...s, serving_size: (e.target as HTMLInputElement).value }))}
               />
@@ -674,6 +691,22 @@ export function Nutrition({ onAuthError }: Props) {
                 onInput={e => setMacroForm(s => ({ ...s, unit_size: (e.target as HTMLInputElement).value }))}
               />
             </div>
+            <div class="nutrition-form-row">
+              <input
+                type="number"
+                min="0"
+                step="any"
+                placeholder="Usual serving (fills in when logging)"
+                value={macroForm.portion_size}
+                onInput={e => setMacroForm(s => ({ ...s, portion_size: (e.target as HTMLInputElement).value }))}
+              />
+              <input
+                type="text"
+                placeholder="Serving unit"
+                value={macroForm.portion_unit}
+                onInput={e => setMacroForm(s => ({ ...s, portion_unit: (e.target as HTMLInputElement).value }))}
+              />
+            </div>
             <div class="nutrition-form-actions">
               <button type="submit" class="btn-primary" disabled={!macroForm.name.trim() || !macroForm.calories}>
                 {editingMacro ? "Save changes" : "Add to library"}
@@ -699,7 +732,8 @@ export function Nutrition({ onAuthError }: Props) {
               <thead>
                 <tr>
                   <th>Name</th>
-                  <th>Serving</th>
+                  <th>Per</th>
+                  <th>Usual serving</th>
                   <th>Calories</th>
                   <th>Protein (g)</th>
                   <th>Carbs (g)</th>
@@ -715,6 +749,7 @@ export function Nutrition({ onAuthError }: Props) {
                   <tr key={m.name}>
                     <td>{m.name}</td>
                     <td>{m.serving_size} {m.serving_unit}</td>
+                    <td>{m.portion_size ? `${m.portion_size} ${m.portion_unit}` : "—"}</td>
                     <td>{m.calories}</td>
                     <td>{m.protein_g ?? "—"}</td>
                     <td>{m.carbs_g ?? "—"}</td>

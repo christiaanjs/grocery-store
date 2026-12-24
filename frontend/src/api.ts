@@ -239,6 +239,8 @@ export const setIngredientMacros = (macros: {
   saturated_fat_g?: number | null;
   sodium_mg?: number | null;
   unit_size?: number | null;
+  portion_size?: number | null;
+  portion_unit?: string;
 }) => mcpCall<IngredientMacrosData>("ingredient_macros_set", macros as Record<string, unknown>);
 
 export const deleteIngredientMacros = (name: string) =>

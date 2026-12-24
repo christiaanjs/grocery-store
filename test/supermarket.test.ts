@@ -352,4 +352,25 @@ describe("supermarket tools", () => {
     await data("pantry_update", { name: "taken" });
     expect((await call("pantry_rename", { name: "renamed", new_name: "taken" })).isError).toBe(true);
   });
+
+  it("imports the pack's serving size, lets it be edited, and logs it by default", async () => {
+    const imported = await data("supermarket_macros_import", { name: "portion yoghurt", product_id: "5223553-EA-000" });
+    expect(imported).toMatchObject({ serving_size: 100, portion_size: 160, portion_unit: "g" });
+
+    const edited = await data("ingredient_macros_set", {
+      name: "portion yoghurt",
+      calories: (imported as { calories: number }).calories,
+      portion_size: 200,
+    });
+    expect(edited).toMatchObject({ portion_size: 200, source_ref: "5223553-EA-000" });
+
+    await data("ingredient_macros_set", { name: "portion yoghurt", calories: 100, portion_size: 50 });
+    const logged = await data("food_log_add", { date: "2026-05-10", entries: [{ name: "portion yoghurt" }] });
+    expect(logged).toMatchObject({ entries: [{ quantity: 50, unit: "g", calories: 50 }] });
+
+    const bad = await call("ingredient_macros_set", {
+      name: "portion yoghurt", calories: 100, portion_size: 1, portion_unit: "cup",
+    });
+    expect(bad.isError).toBe(true);
+  });
 });

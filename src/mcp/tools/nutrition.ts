@@ -76,6 +76,7 @@ export function toMacrosData(row: IngredientMacros): IngredientMacrosData {
     fiber_g: row.fiber_g,
     saturated_fat_g: row.saturated_fat_g,
     sodium_mg: row.sodium_mg,
+    ...(row.portion_size !== null ? { portion_size: row.portion_size, portion_unit: row.portion_unit ?? row.serving_unit } : {}),
     ...(row.unit_size !== null ? { unit_size: row.unit_size, unit_size_unit: row.unit_size_unit ?? "g" } : {}),
     ...(row.source !== null
       ? { source: row.source, source_ref: row.source_ref ?? undefined, source_label: row.source_label ?? undefined }
@@ -188,7 +189,17 @@ async function resolveEntry(
       error: `entries[${index}] ("${name}") has no calories and no stored macros were found — provide calories directly, or add it first via supermarket_macros_import or ingredient_macros_set`,
     };
   }
+  // With no quantity, log the usual serving, or else the amount the values are for.
   let ratio = 1;
+  let usual: { quantity: number; unit: string } | undefined;
+  if (quantity === undefined && macros.portion_size !== null) {
+    const portionUnit = macros.portion_unit ?? macros.serving_unit;
+    const converted = convertQuantity(macros.portion_size, portionUnit, macros);
+    if (converted !== null) {
+      usual = { quantity: macros.portion_size, unit: portionUnit };
+      ratio = converted / macros.serving_size;
+    }
+  }
   if (quantity !== undefined) {
     const converted = convertQuantity(quantity, unit, macros);
     if (converted === null) {
@@ -202,8 +213,8 @@ async function resolveEntry(
     entry: {
       mealCategory,
       name,
-      quantity,
-      unit: unit ?? (quantity !== undefined ? undefined : macros.serving_unit),
+      quantity: quantity ?? usual?.quantity,
+      unit: usual?.unit ?? unit ?? (quantity !== undefined ? undefined : macros.serving_unit),
       calories: macros.calories * ratio,
       proteinG: macros.protein_g !== null ? macros.protein_g * ratio : null,
       carbsG: macros.carbs_g !== null ? macros.carbs_g * ratio : null,
@@ -287,9 +298,11 @@ export const NUTRITION_TOOLS: ToolDefinition[] = [
       type: "object",
       properties: {
         name: { type: "string", description: "Ingredient name (matches pantry/meal ingredient names)." },
-        serving_size: { type: "number", description: "Serving size the macros below refer to. Defaults to 100." },
+        serving_size: { type: "number", description: "Amount the values below are for. Defaults to 100. See portion_size for the amount usually eaten." },
         serving_unit: { type: "string", description: "Unit for serving_size, e.g. 'g', 'ml', 'count'. Defaults to 'g'." },
         calories: { type: "number", description: "Calories per serving_size/serving_unit." },
+        portion_size: { type: "number", description: "Amount usually eaten, used when logging without a quantity. Null clears it." },
+        portion_unit: { type: "string", description: "Unit for portion_size. Defaults to serving_unit." },
         unit_size: { type: "number", description: "Size of one piece (e.g. 46 for an egg), so the ingredient can be logged by count or by weight. Null clears it." },
         unit_size_unit: { type: "string", enum: ["g", "ml"], description: "Unit for unit_size. Defaults to 'g'." },
         ...MACRO_FIELD_SCHEMA,
@@ -403,7 +416,33 @@ export async function handleNutritionTool(
       if (typeof args["unit_size"] === "number" && !(args["unit_size"] > 0)) {
         return { content: [{ type: "text", text: "unit_size must be a positive number" }], isError: true };
       }
+      const portionUnit = typeof args["portion_unit"] === "string" && args["portion_unit"].trim() !== ""
+        ? args["portion_unit"].trim()
+        : undefined;
+      if (typeof args["portion_size"] === "number") {
+        if (!(args["portion_size"] > 0)) {
+          return { content: [{ type: "text", text: "portion_size must be a positive number" }], isError: true };
+        }
+        // Check against the profile as it will be once saved.
+        const before = await getIngredientMacrosByName(db, householdId, args["name"]);
+        const servingUnit = typeof args["serving_unit"] === "string" ? args["serving_unit"] : before?.serving_unit ?? "g";
+        const unitSize = optionalNumber(args, "unit_size");
+        const after = {
+          serving_unit: servingUnit,
+          unit_size: unitSize !== undefined ? unitSize : before?.unit_size ?? null,
+          unit_size_unit: args["unit_size_unit"] === "ml" ? "ml" : before?.unit_size_unit ?? "g",
+        };
+        const unit = portionUnit ?? before?.portion_unit ?? servingUnit;
+        if (convertQuantity(args["portion_size"], unit, after) === null) {
+          return {
+            content: [{ type: "text", text: `A serving in "${unit}" can't be converted to "${servingUnit}"` }],
+            isError: true,
+          };
+        }
+      }
       const macros = await upsertIngredientMacros(db, householdId, {
+        portionSize: optionalNumber(args, "portion_size"),
+        portionUnit,
         name: args["name"],
         servingSize: typeof args["serving_size"] === "number" ? args["serving_size"] : undefined,
         servingUnit: typeof args["serving_unit"] === "string" ? args["serving_unit"] : undefined,
