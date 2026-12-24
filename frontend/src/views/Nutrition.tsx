@@ -68,6 +68,7 @@ interface MacroFormState {
   fiber_g: string;
   saturated_fat_g: string;
   sodium_mg: string;
+  unit_size: string;
 }
 
 const EMPTY_MACRO_FORM: MacroFormState = {
@@ -81,6 +82,7 @@ const EMPTY_MACRO_FORM: MacroFormState = {
   fiber_g: "",
   saturated_fat_g: "",
   sodium_mg: "",
+  unit_size: "",
 };
 
 interface Props {
@@ -94,6 +96,7 @@ export function Nutrition({ onAuthError }: Props) {
   const [date, setDate] = useState(() => localDateStr(new Date()));
   const [entries, setEntries] = useState<FoodLogEntryData[]>([]);
   const [totals, setTotals] = useState<NutritionTotals>(zeroTotals());
+  const [incomplete, setIncomplete] = useState<Partial<Record<keyof NutritionTotals, string[]>>>({});
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -121,6 +124,7 @@ export function Nutrition({ onAuthError }: Props) {
       const day = await getFoodLogDay(date);
       setEntries(day.entries);
       setTotals(day.totals);
+      setIncomplete(day.incomplete ?? {});
     } catch (err) {
       onAuthError(err);
       setError(err instanceof Error ? err.message : "Failed to load food log");
@@ -236,6 +240,7 @@ export function Nutrition({ onAuthError }: Props) {
         fiber_g: macroForm.fiber_g ? Number(macroForm.fiber_g) : null,
         saturated_fat_g: macroForm.saturated_fat_g ? Number(macroForm.saturated_fat_g) : null,
         sodium_mg: macroForm.sodium_mg ? Number(macroForm.sodium_mg) : null,
+        unit_size: macroForm.unit_size ? Number(macroForm.unit_size) : null,
       });
       setMacroForm(EMPTY_MACRO_FORM);
       setEditingMacro(null);
@@ -259,6 +264,7 @@ export function Nutrition({ onAuthError }: Props) {
       fiber_g: m.fiber_g != null ? String(m.fiber_g) : "",
       saturated_fat_g: m.saturated_fat_g != null ? String(m.saturated_fat_g) : "",
       sodium_mg: m.sodium_mg != null ? String(m.sodium_mg) : "",
+      unit_size: m.unit_size != null ? String(m.unit_size) : "",
     });
   }
 
@@ -271,6 +277,10 @@ export function Nutrition({ onAuthError }: Props) {
       setMacrosError(err instanceof Error ? err.message : "Failed to delete macros");
     }
   }
+
+  // A "≥" marks a total that some entry had no value for.
+  const atLeast = (field: keyof NutritionTotals) => (incomplete[field] ? "≥" : "");
+  const incompleteNames = [...new Set(Object.values(incomplete).flat())];
 
   const grouped = entries.reduce<Record<string, FoodLogEntryData[]>>((acc, e) => {
     (acc[e.meal_category] ??= []).push(e);
@@ -309,36 +319,42 @@ export function Nutrition({ onAuthError }: Props) {
 
           <div class="nutrition-totals-bar">
             <div class="nutrition-total-stat">
-              <span class="nutrition-total-value">{round1(totals.calories)}</span>
+              <span class="nutrition-total-value">{atLeast("calories")}{round1(totals.calories)}</span>
               <span class="nutrition-total-label">Calories</span>
             </div>
             <div class="nutrition-total-stat">
-              <span class="nutrition-total-value">{round1(totals.protein_g)}g</span>
+              <span class="nutrition-total-value">{atLeast("protein_g")}{round1(totals.protein_g)}g</span>
               <span class="nutrition-total-label">Protein</span>
             </div>
             <div class="nutrition-total-stat">
-              <span class="nutrition-total-value">{round1(totals.carbs_g)}g</span>
+              <span class="nutrition-total-value">{atLeast("carbs_g")}{round1(totals.carbs_g)}g</span>
               <span class="nutrition-total-label">Carbs</span>
             </div>
             <div class="nutrition-total-stat">
-              <span class="nutrition-total-value">{round1(totals.fat_g)}g</span>
+              <span class="nutrition-total-value">{atLeast("fat_g")}{round1(totals.fat_g)}g</span>
               <span class="nutrition-total-label">Fat</span>
             </div>
           </div>
           <div class="nutrition-totals-bar nutrition-totals-bar--secondary">
             <div class="nutrition-total-stat nutrition-total-stat--small">
-              <span class="nutrition-total-value">{round1(totals.fiber_g)}g</span>
+              <span class="nutrition-total-value">{atLeast("fiber_g")}{round1(totals.fiber_g)}g</span>
               <span class="nutrition-total-label">Fiber</span>
             </div>
             <div class="nutrition-total-stat nutrition-total-stat--small">
-              <span class="nutrition-total-value">{round1(totals.saturated_fat_g)}g</span>
+              <span class="nutrition-total-value">{atLeast("saturated_fat_g")}{round1(totals.saturated_fat_g)}g</span>
               <span class="nutrition-total-label">Sat fat</span>
             </div>
             <div class="nutrition-total-stat nutrition-total-stat--small">
-              <span class="nutrition-total-value">{round1(totals.sodium_mg)}mg</span>
+              <span class="nutrition-total-value">{atLeast("sodium_mg")}{round1(totals.sodium_mg)}mg</span>
               <span class="nutrition-total-label">Sodium</span>
             </div>
           </div>
+
+          {incompleteNames.length > 0 && (
+            <p class="nutrition-form-hint">
+              ≥ means at least this much: some values are unknown for {incompleteNames.join(", ")}.
+            </p>
+          )}
 
           {error && <p class="inline-error">{error}</p>}
 
@@ -494,6 +510,9 @@ export function Nutrition({ onAuthError }: Props) {
                           {entry.quantity ?? ""} {entry.unit ?? ""}
                         </span>
                       )}
+                      {entry.missing_ingredients && (
+                        <span class="nutrition-entry-gap">Not counted: {entry.missing_ingredients.join(", ")}</span>
+                      )}
                     </div>
                     <div class="nutrition-entry-macros">
                       <span>{round1(entry.calories)} cal</span>
@@ -586,6 +605,14 @@ export function Nutrition({ onAuthError }: Props) {
                 placeholder="Sodium (mg)"
                 value={macroForm.sodium_mg}
                 onInput={e => setMacroForm(s => ({ ...s, sodium_mg: (e.target as HTMLInputElement).value }))}
+              />
+              <input
+                type="number"
+                min="0"
+                step="any"
+                placeholder="Weight of one (g)"
+                value={macroForm.unit_size}
+                onInput={e => setMacroForm(s => ({ ...s, unit_size: (e.target as HTMLInputElement).value }))}
               />
             </div>
             <div class="nutrition-form-actions">

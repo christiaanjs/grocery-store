@@ -59,6 +59,9 @@ export interface IngredientMacrosData {
   source?: string;
   source_ref?: string;
   source_label?: string;
+  // Size of one piece, so counts and weights can be converted.
+  unit_size?: number;
+  unit_size_unit?: string;
 }
 
 export interface FoodLogEntryData {
@@ -75,6 +78,9 @@ export interface FoodLogEntryData {
   fiber_g: number | null;
   saturated_fat_g: number | null;
   sodium_mg: number | null;
+  // Set when logged from a meal that couldn't be fully counted.
+  missing_ingredients?: string[];
+  partial_fields?: string[];
 }
 
 export interface NutritionTotals {

@@ -84,7 +84,9 @@ CREATE TABLE ingredient_macros (
   updated_at INTEGER NOT NULL,
   source TEXT,                  -- supermarket provider id (e.g. 'newworld') when imported, NULL when entered manually
   source_ref TEXT,              -- supermarket product id
-  source_label TEXT             -- brand, name and size of that product
+  source_label TEXT,            -- brand, name and size of that product
+  unit_size REAL,               -- size of one piece, e.g. 46 for an egg
+  unit_size_unit TEXT           -- 'g' or 'ml'
 );
 
 CREATE TABLE food_log_entries (
@@ -102,7 +104,9 @@ CREATE TABLE food_log_entries (
   fiber_g REAL,
   saturated_fat_g REAL,
   sodium_mg REAL,
-  created_at INTEGER NOT NULL
+  created_at INTEGER NOT NULL,
+  missing_ingredients TEXT,     -- JSON string[] left out of a logged meal
+  partial_fields TEXT           -- JSON string[] of fields only partly known
 );
 
 CREATE TABLE oauth_identities (

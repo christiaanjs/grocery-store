@@ -238,6 +238,7 @@ export const setIngredientMacros = (macros: {
   fiber_g?: number | null;
   saturated_fat_g?: number | null;
   sodium_mg?: number | null;
+  unit_size?: number | null;
 }) => mcpCall<IngredientMacrosData>("ingredient_macros_set", macros as Record<string, unknown>);
 
 export const deleteIngredientMacros = (name: string) =>
@@ -247,6 +248,7 @@ export interface FoodLogDay {
   date: string;
   entries: FoodLogEntryData[];
   totals: NutritionTotals;
+  incomplete?: Partial<Record<keyof NutritionTotals, string[]>>;
   missing_macros_for?: string[];
 }
 

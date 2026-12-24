@@ -252,6 +252,10 @@ Product, ingredient and nutrition search. Every tool takes an optional `provider
 | `supermarket_product_link` / `_unlink` | Set which product an ingredient is bought as (`ingredient_products`) |
 | `grocery_list_price` | Grocery list with per-item cost and total |
 
+Search fetches up to 50 results and reorders them (`src/supermarkets/rank.ts`), because the chain orders by popularity and staples end up below flavoured or baby products.
+
+Food log entries record what was left out (`missing_ingredients`, `partial_fields`), and day responses list `incomplete` totals — never report an unknown macro as a real zero. `ingredient_macros.unit_size` (one egg = 46 g) converts between counts and weight (`src/mcp/tools/units.ts`).
+
 Only product links are stored. `grocery_list_price` looks prices up live, one request per linked item (at most 40), so specials are current. Foodstuffs' `price` field is the shelf price: card specials and multi-buys come from `promotions`. Pack counts are estimated in `src/supermarkets/pricing.ts`; when units can't be compared it assumes one pack and says so.
 
 The saved store is per household and used automatically; users can also pick it in the web app (Integrations tab).

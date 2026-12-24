@@ -182,6 +182,7 @@ function toSearchResult(p: ProductSummary, provider: SupermarketProvider) {
     name: p.name,
     brand: p.brand,
     size: p.size,
+    category: p.categories?.at(-1),
     ...toPriceFields(p),
     unit_price: p.unitPrice,
     on_special: p.onSpecial || undefined,
@@ -255,6 +256,12 @@ async function importMacros(
     fiberG: panel.fiber_g,
     saturatedFatG: panel.saturated_fat_g,
     sodiumMg: panel.sodium_mg,
+    // One serving of a per_serving import is one piece; weighed goods list a typical piece weight.
+    ...(basis === "per_serving"
+      ? { unitSize: panel.serving_size, unitSizeUnit: panel.serving_unit }
+      : product.averageUnitGrams
+        ? { unitSize: product.averageUnitGrams, unitSizeUnit: "g" as const }
+        : {}),
     source: { source: provider.id, ref: product.productId, label },
   });
 
@@ -272,7 +279,8 @@ async function importMacros(
     source: macros.source,
     source_ref: macros.source_ref,
     source_label: macros.source_label,
-    ...(basis === "per_serving" ? { one_count_is: `${panel.serving_size} ${panel.serving_unit}` } : {}),
+    unit_size: macros.unit_size,
+    unit_size_unit: macros.unit_size_unit,
   });
 }
 

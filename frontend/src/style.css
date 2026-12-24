@@ -1419,3 +1419,9 @@ button {
 .product-picker-results button:hover { background: #f9fafb; }
 
 .product-picker-price { white-space: nowrap; }
+
+.nutrition-entry-gap {
+  display: block;
+  font-size: 0.75rem;
+  color: #92400e;
+}

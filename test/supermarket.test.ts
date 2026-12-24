@@ -159,7 +159,8 @@ describe("supermarket tools", () => {
       calories: 119.5,
       protein_g: null,
       source: "newworld",
-      one_count_is: "160 g",
+      unit_size: 160,
+      unit_size_unit: "g",
     });
     const manual = await data<Record<string, unknown>>("ingredient_macros_set", { name: "greek yoghurt", calories: 80 });
     expect(manual["source"]).toBeUndefined();
@@ -211,5 +212,48 @@ describe("supermarket tools", () => {
 
     await data("supermarket_product_unlink", { name: "GREEK YOGHURT" });
     expect(await data("grocery_list_price", range)).toMatchObject({ total: 0, priced: 0 });
+  });
+
+  it("logs a piece-based profile by count or by weight", async () => {
+    await data("ingredient_macros_set", {
+      name: "gap egg", calories: 65, serving_size: 1, serving_unit: "count", unit_size: 46, protein_g: 6,
+    });
+    await data("ingredient_macros_set", { name: "gap oats", calories: 400, unit_size: 40 });
+    const logged = await data<{ entries: Array<{ name: string; calories: number }> }>("food_log_add", {
+      date: "2026-05-08",
+      entries: [
+        { name: "gap egg", quantity: 92, unit: "g" },
+        { name: "gap oats", quantity: 2 },
+      ],
+    });
+    expect(logged.entries.map((e) => e.calories)).toEqual([130, 320]);
+  });
+
+  it("keeps partial and unknown values visible when the log is read back", async () => {
+    await data("ingredient_macros_set", { name: "gap milk", calories: 60, serving_unit: "ml", protein_g: 3 });
+    await data("ingredient_macros_set", { name: "gap coffee", calories: 2 });
+    await data("meal_plan_set", {
+      meals: [{
+        date: "2026-05-09",
+        name: "Gap flat white",
+        ingredients: [
+          { name: "gap milk", quantity: 200, unit: "ml" },
+          { name: "gap coffee", quantity: 10, unit: "g" },
+          { name: "gap banana", quantity: 1 },
+          { name: "gap milk" },
+        ],
+      }],
+    });
+    await data("food_log_log_meal", { date: "2026-05-09" });
+    const day = await data<{ entries: Array<Record<string, unknown>>; incomplete: Record<string, string[]> }>(
+      "food_log_get",
+      { date: "2026-05-09" },
+    );
+    expect(day.entries[0]).toMatchObject({
+      missing_ingredients: ["gap banana", "gap milk (no quantity)"],
+      partial_fields: ["protein_g"],
+    });
+    expect(day.incomplete["calories"]).toEqual(["Gap flat white"]);
+    expect(day.incomplete["carbs_g"]).toEqual(["Gap flat white"]);
   });
 });

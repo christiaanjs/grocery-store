@@ -75,6 +75,8 @@ export interface IngredientMacros {
   source: string | null;
   source_ref: string | null;
   source_label: string | null;
+  unit_size: number | null;
+  unit_size_unit: string | null;
 }
 
 export interface FoodLogEntry {
@@ -93,6 +95,8 @@ export interface FoodLogEntry {
   saturated_fat_g: number | null;
   sodium_mg: number | null;
   created_at: number;
+  missing_ingredients: string | null; // JSON-encoded string[]
+  partial_fields: string | null;      // JSON-encoded string[]
 }
 
 export interface MealFeedback {

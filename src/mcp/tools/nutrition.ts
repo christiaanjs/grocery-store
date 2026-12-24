@@ -9,6 +9,7 @@ import {
   listIngredientMacros,
   upsertIngredientMacros,
 } from "../../db/queries.ts";
+import { convertQuantity } from "./units.ts";
 
 function currentWeekStart(): string {
   const now = new Date();
@@ -23,35 +24,6 @@ function addDays(isoDate: string, days: number): string {
   const d = new Date(isoDate + "T00:00:00Z");
   d.setUTCDate(d.getUTCDate() + days);
   return d.toISOString().slice(0, 10);
-}
-
-// Exact metric conversions only — no cross-family (mass<->volume) or imperial
-// approximations, since those would silently produce wrong nutrition numbers.
-const MASS_TO_GRAMS: Record<string, number> = {
-  g: 1, gram: 1, grams: 1,
-  kg: 1000, kilogram: 1000, kilograms: 1000,
-  mg: 0.001, milligram: 0.001, milligrams: 0.001,
-};
-const VOLUME_TO_ML: Record<string, number> = {
-  ml: 1, millilitre: 1, millilitres: 1, milliliter: 1, milliliters: 1,
-  l: 1000, litre: 1000, litres: 1000, liter: 1000, liters: 1000,
-};
-
-// Converts `quantity` from `fromUnit` into `toUnit`. A missing fromUnit is assumed to
-// already be in toUnit (preserves prior behavior when no unit is given). Returns null
-// when the units are unknown or from incompatible families (mass vs. volume, etc.) —
-// callers must treat that as "can't safely scale" rather than silently using quantity as-is.
-function convertQuantity(quantity: number, fromUnit: string | undefined, toUnit: string): number | null {
-  const from = (fromUnit ?? toUnit).trim().toLowerCase();
-  const to = toUnit.trim().toLowerCase();
-  if (from === to) return quantity;
-  if (from in MASS_TO_GRAMS && to in MASS_TO_GRAMS) {
-    return (quantity * MASS_TO_GRAMS[from]!) / MASS_TO_GRAMS[to]!;
-  }
-  if (from in VOLUME_TO_ML && to in VOLUME_TO_ML) {
-    return (quantity * VOLUME_TO_ML[from]!) / VOLUME_TO_ML[to]!;
-  }
-  return null;
 }
 
 function parseDateRange(args: Record<string, unknown>): { date?: string; dateFrom: string; dateTo: string } {
@@ -87,6 +59,8 @@ function toEntryData(row: FoodLogEntry): FoodLogEntryData {
     fiber_g: row.fiber_g,
     saturated_fat_g: row.saturated_fat_g,
     sodium_mg: row.sodium_mg,
+    ...(row.missing_ingredients ? { missing_ingredients: JSON.parse(row.missing_ingredients) as string[] } : {}),
+    ...(row.partial_fields ? { partial_fields: JSON.parse(row.partial_fields) as string[] } : {}),
   };
 }
 
@@ -102,6 +76,7 @@ function toMacrosData(row: IngredientMacros): IngredientMacrosData {
     fiber_g: row.fiber_g,
     saturated_fat_g: row.saturated_fat_g,
     sodium_mg: row.sodium_mg,
+    ...(row.unit_size !== null ? { unit_size: row.unit_size, unit_size_unit: row.unit_size_unit ?? "g" } : {}),
     ...(row.source !== null
       ? { source: row.source, source_ref: row.source_ref ?? undefined, source_label: row.source_label ?? undefined }
       : {}),
@@ -133,6 +108,29 @@ function sumTotals(entries: FoodLogEntryData[]): NutritionTotals {
     acc.sodium_mg += e.sodium_mg ?? 0;
     return acc;
   }, zeroTotals());
+}
+
+const TOTAL_FIELDS = Object.keys(zeroTotals()) as (keyof NutritionTotals)[];
+
+// Which totals are only lower bounds, and because of which entries.
+function incompleteTotals(entries: FoodLogEntryData[]): Partial<Record<keyof NutritionTotals, string[]>> {
+  const result: Partial<Record<keyof NutritionTotals, string[]>> = {};
+  for (const field of TOTAL_FIELDS) {
+    const names = entries
+      .filter((e) => e.missing_ingredients || e.partial_fields?.includes(field) || e[field] === null)
+      .map((e) => e.name);
+    if (names.length > 0) result[field] = names;
+  }
+  return result;
+}
+
+function summarise(entries: FoodLogEntryData[]) {
+  const incomplete = incompleteTotals(entries);
+  return {
+    entries,
+    totals: sumTotals(entries),
+    ...(Object.keys(incomplete).length > 0 ? { incomplete } : {}),
+  };
 }
 
 interface ParsedFoodLogEntry {
@@ -192,10 +190,10 @@ async function resolveEntry(
   }
   let ratio = 1;
   if (quantity !== undefined) {
-    const converted = convertQuantity(quantity, unit, macros.serving_unit);
+    const converted = convertQuantity(quantity, unit, macros);
     if (converted === null) {
       return {
-        error: `entries[${index}] ("${name}") has quantity in "${unit}" but stored macros are per "${macros.serving_unit}" — use a matching/convertible unit or provide calories directly`,
+        error: `entries[${index}] ("${name}") has quantity in "${unit ?? "count"}" but stored macros are per "${macros.serving_unit}" — use a matching/convertible unit, set unit_size on the profile (the weight of one) with ingredient_macros_set, or provide calories directly`,
       };
     }
     ratio = converted / macros.serving_size;
@@ -224,9 +222,10 @@ async function computeMealNutrition(
   db: D1Database,
   householdId: string,
   ingredients: MealIngredient[],
-): Promise<{ totals: NutritionTotals; found: Set<keyof NutritionTotals>; missing: string[] }> {
+): Promise<{ totals: NutritionTotals; found: Set<keyof NutritionTotals>; partial: (keyof NutritionTotals)[]; missing: string[] }> {
   const totals = zeroTotals();
   const found = new Set<keyof NutritionTotals>();
+  const unknown = new Set<keyof NutritionTotals>();
   const missing: string[] = [];
 
   for (const ing of ingredients) {
@@ -235,15 +234,17 @@ async function computeMealNutrition(
       missing.push(ing.name);
       continue;
     }
-    let ratio = 1;
-    if (ing.quantity !== undefined) {
-      const converted = convertQuantity(ing.quantity, ing.unit, macros.serving_unit);
-      if (converted === null) {
-        missing.push(`${ing.name} (unit mismatch: "${ing.unit}" vs. stored "${macros.serving_unit}")`);
-        continue;
-      }
-      ratio = converted / macros.serving_size;
+    // Assuming a whole serving here would count 100g of salt for an unmeasured pinch.
+    if (ing.quantity === undefined) {
+      missing.push(`${ing.name} (no quantity)`);
+      continue;
     }
+    const converted = convertQuantity(ing.quantity, ing.unit, macros);
+    if (converted === null) {
+      missing.push(`${ing.name} (unit mismatch: "${ing.unit || "count"}" vs. stored "${macros.serving_unit}")`);
+      continue;
+    }
+    const ratio = converted / macros.serving_size;
     totals.calories += macros.calories * ratio;
     found.add("calories");
     for (const [field, value] of [
@@ -257,11 +258,15 @@ async function computeMealNutrition(
       if (value !== null) {
         totals[field] += value * ratio;
         found.add(field);
+      } else {
+        unknown.add(field);
       }
     }
   }
 
-  return { totals, found, missing };
+  // Fields only some ingredients had a value for.
+  const partial = [...unknown].filter((field) => found.has(field));
+  return { totals, found, partial, missing };
 }
 
 const MACRO_FIELD_SCHEMA = {
@@ -285,6 +290,8 @@ export const NUTRITION_TOOLS: ToolDefinition[] = [
         serving_size: { type: "number", description: "Serving size the macros below refer to. Defaults to 100." },
         serving_unit: { type: "string", description: "Unit for serving_size, e.g. 'g', 'ml', 'count'. Defaults to 'g'." },
         calories: { type: "number", description: "Calories per serving_size/serving_unit." },
+        unit_size: { type: "number", description: "Size of one piece (e.g. 46 for an egg), so the ingredient can be logged by count or by weight. Null clears it." },
+        unit_size_unit: { type: "string", enum: ["g", "ml"], description: "Unit for unit_size. Defaults to 'g'." },
         ...MACRO_FIELD_SCHEMA,
       },
       required: ["name", "calories"],
@@ -335,7 +342,7 @@ export const NUTRITION_TOOLS: ToolDefinition[] = [
   {
     name: "food_log_get",
     description:
-      "Get logged food entries and daily calorie/macro totals. Use date for a single day, week_start for a Mon–Sun week, or date_from/date_to for an arbitrary range. Defaults to today.",
+      "Get logged food entries and daily calorie/macro totals. Use date for a single day, week_start for a Mon–Sun week, or date_from/date_to for an arbitrary range. Defaults to today. `incomplete` lists the totals that are only lower bounds, and the entries with unknown values.",
     inputSchema: {
       type: "object",
       properties: {
@@ -393,6 +400,9 @@ export async function handleNutritionTool(
       ) {
         return { content: [{ type: "text", text: "serving_size must be a positive number" }], isError: true };
       }
+      if (typeof args["unit_size"] === "number" && !(args["unit_size"] > 0)) {
+        return { content: [{ type: "text", text: "unit_size must be a positive number" }], isError: true };
+      }
       const macros = await upsertIngredientMacros(db, householdId, {
         name: args["name"],
         servingSize: typeof args["serving_size"] === "number" ? args["serving_size"] : undefined,
@@ -404,6 +414,8 @@ export async function handleNutritionTool(
         fiberG: optionalNumber(args, "fiber_g"),
         saturatedFatG: optionalNumber(args, "saturated_fat_g"),
         sodiumMg: optionalNumber(args, "sodium_mg"),
+        unitSize: optionalNumber(args, "unit_size"),
+        unitSizeUnit: args["unit_size_unit"] === "ml" ? "ml" : undefined,
       });
       return { content: [{ type: "text", text: JSON.stringify(toMacrosData(macros), null, 2) }] };
     }
@@ -463,7 +475,7 @@ export async function handleNutritionTool(
 
       const entries = saved.map(toEntryData);
       return {
-        content: [{ type: "text", text: JSON.stringify({ date: args["date"], entries, totals: sumTotals(entries) }, null, 2) }],
+        content: [{ type: "text", text: JSON.stringify({ date: args["date"], ...summarise(entries) }, null, 2) }],
       };
     }
 
@@ -481,13 +493,13 @@ export async function handleNutritionTool(
       if (date !== undefined) {
         const entries = byDate.get(date) ?? [];
         return {
-          content: [{ type: "text", text: JSON.stringify({ date, entries, totals: sumTotals(entries) }, null, 2) }],
+          content: [{ type: "text", text: JSON.stringify({ date, ...summarise(entries) }, null, 2) }],
         };
       }
 
       const days = [...byDate.entries()]
         .sort(([a], [b]) => a.localeCompare(b))
-        .map(([d, entries]) => ({ date: d, entries, totals: sumTotals(entries) }));
+        .map(([d, entries]) => ({ date: d, ...summarise(entries) }));
 
       return { content: [{ type: "text", text: JSON.stringify(days, null, 2) }] };
     }
@@ -528,12 +540,12 @@ export async function handleNutritionTool(
         };
       }
 
-      const { totals, found, missing } = await computeMealNutrition(db, householdId, ingredients);
+      const { totals, found, partial, missing } = await computeMealNutrition(db, householdId, ingredients);
       if (!found.has("calories")) {
         return {
           content: [{
             type: "text",
-            text: `None of the ingredients in "${meal.name}" have stored macros — add them via supermarket_macros_import or ingredient_macros_set first, or log this meal manually with food_log_add`,
+            text: `None of the ingredients in "${meal.name}" could be counted (${missing.join("; ")}) — add them via supermarket_macros_import or ingredient_macros_set first, or log this meal manually with food_log_add`,
           }],
           isError: true,
         };
@@ -555,10 +567,12 @@ export async function handleNutritionTool(
         fiberG: found.has("fiber_g") ? totals.fiber_g : null,
         saturatedFatG: found.has("saturated_fat_g") ? totals.saturated_fat_g : null,
         sodiumMg: found.has("sodium_mg") ? totals.sodium_mg : null,
+        missingIngredients: missing,
+        partialFields: partial,
       }]);
 
       const entries = saved.map(toEntryData);
-      const result: Record<string, unknown> = { date: logDate, entries, totals: sumTotals(entries) };
+      const result: Record<string, unknown> = { date: logDate, ...summarise(entries) };
       if (missing.length > 0) result["missing_macros_for"] = missing;
 
       return { content: [{ type: "text", text: JSON.stringify(result, null, 2) }] };

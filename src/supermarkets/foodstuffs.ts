@@ -6,8 +6,10 @@
 
 import { parseNutrition } from "./foodstuffs-nutrition.ts";
 import type { Pricing, ProductDetail, ProductSummary, SearchOptions, Store, SupermarketProvider } from "./types.ts";
+import { rankByRelevance } from "./rank.ts";
 
 const TIMEOUT_MS = 10_000;
+const SEARCH_POOL = 50;
 const STORE_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const PRODUCT_ID_PATTERN = /^\d+-[A-Z]+-[0-9A-Z]+$/;
 
@@ -53,6 +55,7 @@ export interface NwSearchProduct {
   displayName?: string;
   availability?: string[];
   saleType?: string; // UNITS, WEIGHT or BOTH
+  categoryTrees?: Array<{ level0?: string; level1?: string; level2?: string }>;
   singlePrice?: {
     price?: number; // cents
     promoId?: string;
@@ -141,6 +144,9 @@ function toSummary(p: NwSearchProduct): ProductSummary {
     name: p.name,
     brand: p.brand,
     size: p.displayName,
+    categories: [p.categoryTrees?.[0]?.level0, p.categoryTrees?.[0]?.level1, p.categoryTrees?.[0]?.level2].filter(
+      (c): c is string => Boolean(c),
+    ),
     unitPrice:
       comparative?.pricePerUnit !== undefined
         ? `$${(comparative.pricePerUnit / 100).toFixed(2)}/${comparative.measureDescription ?? "unit"}`
@@ -186,6 +192,8 @@ export class FoodstuffsProvider implements SupermarketProvider {
     opts: SearchOptions,
   ): Promise<{ products: ProductSummary[]; totalMatches: number }> {
     const filters = opts.specialsOnly ? `stores:${storeId} AND onPromotion:${storeId}` : `stores:${storeId}`;
+    // The chain orders by popularity, so look past the first few for the staple itself.
+    const pool = Math.max(opts.maxResults, SEARCH_POOL);
     const res = await this.apiFetch<{ products?: NwSearchProduct[]; totalHits?: number }>(
       "/search/paginated/products",
       {
@@ -193,20 +201,23 @@ export class FoodstuffsProvider implements SupermarketProvider {
           attributesToHighlight: [],
           attributesToRetrieve: ["productID", "Type"],
           filters,
-          hitsPerPage: opts.maxResults,
+          hitsPerPage: pool,
           page: 0,
           query,
         },
         algoliaFacetQueries: [],
         storeId,
-        hitsPerPage: opts.maxResults,
+        hitsPerPage: pool,
         page: 0,
         sortOrder: "NI_POPULARITY_ASC",
         tobaccoQuery: false,
       },
     );
     const products = (res.products ?? []).map(toSummary);
-    return { products, totalMatches: res.totalHits ?? products.length };
+    return {
+      products: rankByRelevance(products, query).slice(0, opts.maxResults),
+      totalMatches: res.totalHits ?? products.length,
+    };
   }
 
   async getProduct(storeId: string, productId: string): Promise<ProductDetail> {

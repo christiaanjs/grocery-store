@@ -25,6 +25,7 @@ export interface ProductSummary extends Pricing {
   size?: string;
   unitPrice?: string; // already formatted, e.g. "$1.21/100g", before any special
   onSpecial: boolean;
+  categories?: string[]; // broadest first
   availableOnline?: boolean;
 }
 
