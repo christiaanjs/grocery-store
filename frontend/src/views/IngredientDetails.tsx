@@ -7,6 +7,7 @@ import {
   type IngredientDetail,
 } from "../api.ts";
 import { ProductPicker } from "./ProductPicker.tsx";
+import { NutritionForm } from "./NutritionForm.tsx";
 
 const NUTRIENTS = [
   ["calories", "Calories", ""],
@@ -29,6 +30,7 @@ export function IngredientDetails({ name, onAuthError }: Props) {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [picking, setPicking] = useState(false);
+  const [editing, setEditing] = useState<"manual" | "copy" | null>(null);
   const [alias, setAlias] = useState("");
 
   const report = useCallback(
@@ -69,7 +71,8 @@ export function IngredientDetails({ name, onAuthError }: Props) {
   }
 
   const { nutrition, product } = detail;
-  const fromOtherProduct = product && nutrition?.source_ref !== product.product_id;
+  const canImport = product?.has_nutrition !== false;
+  const offerImport = product !== null && canImport && nutrition?.source_ref !== product.product_id;
 
   return (
     <div class="ingredient-details">
@@ -139,18 +142,62 @@ export function IngredientDetails({ name, onAuthError }: Props) {
           </>
         ) : (
           <p class="grocery-price-note">
-            No nutrition saved. Linking a product adds it when the product lists it, or add it on the Nutrition tab.
+            No nutrition saved.
+            {product && !canImport
+              ? " The linked product doesn't list any, so enter it or copy it from a similar product."
+              : " Linking a product adds it when the product lists it."}
           </p>
         )}
-        {fromOtherProduct && (
-          <button
-            type="button"
-            class="grocery-product-btn"
-            disabled={busy}
-            onClick={() => void change(() => importProductNutrition(detail.name, product.product_id))}
-          >
-            {nutrition ? "Replace with the linked product's nutrition" : "Get nutrition from the linked product"}
-          </button>
+        {editing === "manual" ? (
+          <NutritionForm
+            name={detail.name}
+            current={nutrition}
+            onSaved={() => {
+              setEditing(null);
+              void load();
+            }}
+            onCancel={() => setEditing(null)}
+            onAuthError={onAuthError}
+          />
+        ) : (
+          <div class="nutrition-inline-actions">
+            {offerImport && (
+              <button
+                type="button"
+                class="grocery-product-btn"
+                disabled={busy}
+                onClick={() => void change(() => importProductNutrition(detail.name, product.product_id))}
+              >
+                {nutrition ? "Replace with the linked product's nutrition" : "Get nutrition from the linked product"}
+              </button>
+            )}
+            <button type="button" class="grocery-product-btn" onClick={() => setEditing("manual")}>
+              {nutrition ? "Edit nutrition" : "Enter nutrition"}
+            </button>
+            <button
+              type="button"
+              class="grocery-product-btn"
+              aria-expanded={editing === "copy"}
+              onClick={() => setEditing(editing === "copy" ? null : "copy")}
+            >
+              {editing === "copy" ? "Close" : "Copy from another product"}
+            </button>
+          </div>
+        )}
+        {editing === "copy" && (
+          <>
+            <p class="grocery-price-note">
+              Choose a product to copy its nutrition. {product ? "Your linked product stays as it is." : ""}
+            </p>
+            <ProductPicker
+              ingredient={detail.name}
+              linked={false}
+              onPick={(id) => importProductNutrition(detail.name, id)}
+              onChanged={() => void load()}
+              onClose={() => setEditing(null)}
+              onAuthError={onAuthError}
+            />
+          </>
         )}
       </section>
 

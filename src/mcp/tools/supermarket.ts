@@ -89,7 +89,7 @@ export const SUPERMARKET_TOOLS: ToolDefinition[] = [
   {
     name: "supermarket_macros_import",
     description:
-      "Save a supermarket product's nutrition panel as the stored ingredient_macros profile for an ingredient, so food_log_add and food_log_log_meal can use it. Show the user which product you're using if the match isn't obvious.",
+      "Save a supermarket product's nutrition panel as the stored ingredient_macros profile for an ingredient, so food_log_add and food_log_log_meal can use it. Show the user which product you're using if the match isn't obvious. It need not be the linked product: a similar one works when that has no panel.",
     inputSchema: {
       type: "object",
       properties: {
@@ -247,6 +247,19 @@ async function savePanel(
   });
 }
 
+/** The panel an import would store, if the product has one that is safe to use. */
+export function usablePanel(
+  product: ProductDetail,
+  basis: "per_100" | "per_serving" = "per_100",
+): (NutritionPanel & { calories: number }) | null {
+  const panel = product.nutrition[basis];
+  if (!panel || panel.calories === null || panel.preparation === "prepared") return null;
+  return { ...panel, calories: panel.calories };
+}
+
+export const addNutritionHint = (name: string) =>
+  `Add it with ingredient_macros_set (name "${name}", e.g. from a reference value the user agrees to), or copy a similar packaged product's panel with supermarket_macros_import.`;
+
 // Linking a product also fills in missing nutrition, and never replaces any.
 async function fillNutrition(
   db: D1Database,
@@ -256,9 +269,9 @@ async function fillNutrition(
   product: ProductDetail,
 ): Promise<"imported" | "kept existing" | "not on this product"> {
   if (await getIngredientMacrosByName(db, householdId, name)) return "kept existing";
-  const panel = product.nutrition.per_100;
-  if (!panel || panel.calories === null || panel.preparation === "prepared") return "not on this product";
-  await savePanel(db, householdId, name, provider, product, "per_100", { ...panel, calories: panel.calories });
+  const panel = usablePanel(product);
+  if (!panel) return "not on this product";
+  await savePanel(db, householdId, name, provider, product, "per_100", panel);
   return "imported";
 }
 
@@ -464,7 +477,13 @@ async function dispatch(
     const link = { name: ingredient, provider: provider.id, productId: product.productId, label: productLabel(product) };
     await setIngredientProduct(db, householdId, link);
     const nutrition = await fillNutrition(db, householdId, ingredient, provider, product);
-    return json({ name: link.name, product_id: link.productId, label: link.label, nutrition });
+    return json({
+      name: link.name,
+      product_id: link.productId,
+      label: link.label,
+      nutrition,
+      ...(nutrition === "not on this product" ? { add_nutrition: addNutritionHint(ingredient) } : {}),
+    });
   }
   if (name === "supermarket_product_get") return json(toProductResult(await provider.getProduct(storeId, productId), provider));
   if (name === "supermarket_macros_import") return importMacros(args, db, householdId, provider, storeId, productId);

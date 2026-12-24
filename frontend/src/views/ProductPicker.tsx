@@ -10,12 +10,14 @@ interface Props {
   ingredient: string;
   linked: boolean;
   onChanged: () => void;
+  // What choosing a result does; linking it to the ingredient by default.
+  onPick?: (productId: string) => Promise<unknown>;
   onClose: () => void;
   onAuthError: (err: unknown) => void;
 }
 
 // Chooses which supermarket product an ingredient is bought as.
-export function ProductPicker({ ingredient, linked, onChanged, onClose, onAuthError }: Props) {
+export function ProductPicker({ ingredient, linked, onChanged, onPick, onClose, onAuthError }: Props) {
   const [query, setQuery] = useState(ingredient);
   const [products, setProducts] = useState<SupermarketProduct[] | null>(null);
   const [busy, setBusy] = useState(false);
@@ -97,7 +99,7 @@ export function ProductPicker({ ingredient, linked, onChanged, onClose, onAuthEr
             <li key={p.product_id}>
               <button
                 type="button"
-                onClick={() => void change(() => linkIngredientProduct(ingredient, p.product_id))}
+                onClick={() => void change(() => (onPick ?? ((id) => linkIngredientProduct(ingredient, id)))(p.product_id))}
               >
                 <span>{[p.brand, p.name, p.size].filter(Boolean).join(" ")}</span>
                 <span class="product-picker-price">

@@ -240,7 +240,7 @@ Add new tools in `src/mcp/tools/`. Each file exports a `definition` (JSON Schema
 
 ### Ingredients and their names
 
-Pantry items, meal ingredients, product links and nutrition profiles each store a name. `ingredient_aliases` says which names are the same ingredient, and every lookup goes through `IngredientNames` (`types/ingredients.ts`, loaded with `loadIngredientNames`) — never compare ingredient names directly. A merge rewrites nothing, so `ingredient_unmerge` reverses it. Records under the main name win over those under an alias. `pantry_rename` keeps the old name as an alias. Linking a product also imports its nutrition when the ingredient has none.
+Pantry items, meal ingredients, product links and nutrition profiles each store a name. `ingredient_aliases` says which names are the same ingredient, and every lookup goes through `IngredientNames` (`types/ingredients.ts`, loaded with `loadIngredientNames`) — never compare ingredient names directly. A merge rewrites nothing, so `ingredient_unmerge` reverses it. Records under the main name win over those under an alias. `pantry_rename` keeps the old name as an alias. Linking a product also imports its nutrition when the ingredient has none; when the product lists none, the tools say how to add it and the details panel offers manual entry or copying another product's.
 
 Tools: `ingredient_list` (with possible duplicates), `ingredient_get`, `ingredient_merge`, `ingredient_unmerge`. The Pantry tab's details panel uses them.
 

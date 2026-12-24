@@ -139,6 +139,6 @@ export interface IngredientDetail {
   pantry: { name: string; in_stock: boolean; quantity: number | null; unit: string | null }[];
   nutrition: IngredientMacrosData | null;
   // The linked supermarket product; price fields are absent when it couldn't be priced.
-  product: (Partial<SupermarketProduct> & { product_id: string; label: string; url: string; store?: string }) | null;
+  product: (Partial<SupermarketProduct> & { product_id: string; label: string; url: string; store?: string; has_nutrition?: boolean }) | null;
   price_note?: string;
 }

@@ -373,4 +373,19 @@ describe("supermarket tools", () => {
     });
     expect(bad.isError).toBe(true);
   });
+
+  it("says how to add nutrition when the linked product has none, and accepts it", async () => {
+    const linked = await data("supermarket_product_link", { name: "bare broccoli", product_id: "5039956-EA-000" });
+    expect(linked).toMatchObject({ nutrition: "not on this product" });
+    expect((linked as { add_nutrition: string }).add_nutrition).toContain("ingredient_macros_set");
+    expect(await data("ingredient_get", { name: "bare broccoli" })).toMatchObject({
+      product: { has_nutrition: false },
+      nutrition: null,
+    });
+
+    await data("ingredient_macros_set", { name: "bare broccoli", calories: 34 });
+    const after = await data("ingredient_get", { name: "bare broccoli" });
+    expect(after).toMatchObject({ nutrition: { calories: 34 }, product: { product_id: "5039956-EA-000" } });
+    expect(after).not.toHaveProperty("nutrition_note");
+  });
 });

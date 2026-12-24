@@ -11,7 +11,7 @@ import {
 } from "../../db/queries.ts";
 import { nameKey } from "../../../types/ingredients.ts";
 import { toMacrosData } from "./nutrition.ts";
-import { savedStore, toPriceFields } from "./supermarket.ts";
+import { savedStore, toPriceFields, addNutritionHint, usablePanel } from "./supermarket.ts";
 import { DEFAULT_PROVIDER_ID, PROVIDERS, getProvider } from "../../supermarkets/index.ts";
 import { words } from "../../supermarkets/rank.ts";
 
@@ -130,7 +130,12 @@ async function getIngredient(
     } else {
       try {
         const detail = await provider.getProduct(store.id, link.product_id);
-        Object.assign(product, { size: detail.size, store: store.name, ...toPriceFields(detail) });
+        Object.assign(product, {
+        size: detail.size,
+        store: store.name,
+        has_nutrition: usablePanel(detail) !== null,
+        ...toPriceFields(detail),
+      });
       } catch (error) {
         console.error("Price lookup failed", { productId: link.product_id, error });
         priceNote = "Couldn't get a price at this store";
@@ -147,6 +152,7 @@ async function getIngredient(
     nutrition: macros ? toMacrosData(macros) : null,
     product,
     ...(priceNote ? { price_note: priceNote } : {}),
+    ...(macros ? {} : { nutrition_note: `No nutrition saved. ${addNutritionHint(names.display(asked))}` }),
   });
 }
 

@@ -293,7 +293,7 @@ export const NUTRITION_TOOLS: ToolDefinition[] = [
   {
     name: "ingredient_macros_set",
     description:
-      "Store or update the calorie/macro profile for an ingredient, per a given serving size (e.g. 100g). Used to auto-calculate calories when logging that ingredient by quantity. When updating an existing profile, omitting an optional macro field leaves its stored value unchanged — pass it as null explicitly to clear it.",
+      "Store or update the calorie/macro profile for an ingredient, per a given serving size (e.g. 100g). Used to auto-calculate calories when logging that ingredient by quantity. When updating an existing profile, omitting an optional macro field leaves its stored value unchanged — pass it as null explicitly to clear it. Also how to add nutrition when a linked product lists none, e.g. fresh produce or meat.",
     inputSchema: {
       type: "object",
       properties: {
