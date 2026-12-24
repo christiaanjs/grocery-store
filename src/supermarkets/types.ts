@@ -7,15 +7,24 @@ export interface Store {
   address?: string;
 }
 
-export interface ProductSummary {
+export interface Pricing {
+  /** What one pack (or one kg) costs today, including any single-item special. */
+  price?: number;
+  /** The non-special price, only set when `price` is lower. */
+  regularPrice?: number;
+  /** The special needs the chain's loyalty card. */
+  cardRequired?: boolean;
+  multiBuy?: { quantity: number; total: number; limit?: number; cardRequired?: boolean };
+  soldBy: "each" | "kg";
+}
+
+export interface ProductSummary extends Pricing {
   productId: string;
   name?: string;
   brand?: string;
   size?: string;
-  price?: number;
-  unitPrice?: string; // already formatted, e.g. "$1.21/100g"
+  unitPrice?: string; // already formatted, e.g. "$1.21/100g", before any special
   onSpecial: boolean;
-  multiBuy?: string;
   availableOnline?: boolean;
 }
 
@@ -40,12 +49,13 @@ export interface Nutrition {
   per_serving: NutritionPanel | null;
 }
 
-export interface ProductDetail {
+export interface ProductDetail extends Pricing {
   productId: string;
   name?: string;
   brand?: string;
   size?: string;
-  price?: number;
+  /** Typical weight of one piece, for products sold by weight. */
+  averageUnitGrams?: number;
   barcode?: string;
   ingredients: string | null;
   allergens: string | null;

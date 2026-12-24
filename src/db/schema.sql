@@ -127,3 +127,14 @@ CREATE UNIQUE INDEX idx_meal_feedback_unique ON meal_feedback(household_id, date
 
 CREATE UNIQUE INDEX idx_ingredient_macros_unique_name ON ingredient_macros(household_id, LOWER(name));
 CREATE INDEX idx_food_log_household_date ON food_log_entries(household_id, date);
+
+CREATE TABLE ingredient_products (
+  household_id TEXT NOT NULL REFERENCES households(id),
+  name TEXT NOT NULL,           -- ingredient name, matched case-insensitively
+  provider TEXT NOT NULL,       -- supermarket provider id, e.g. 'newworld'
+  product_id TEXT NOT NULL,
+  label TEXT NOT NULL,          -- brand, name and size at the time of linking
+  updated_at INTEGER NOT NULL
+);
+
+CREATE UNIQUE INDEX idx_ingredient_products_unique ON ingredient_products(household_id, provider, LOWER(name));

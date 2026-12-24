@@ -1304,3 +1304,110 @@ button {
   background: #d71920;
   font-size: 0.85rem;
 }
+
+/* ── Grocery prices ─────────────────────────────────────────────────────── */
+
+.grocery-item { flex-wrap: wrap; }
+
+.grocery-item-main {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+}
+
+.grocery-price-note {
+  display: block;
+  font-size: 0.75rem;
+  color: #6b7280;
+}
+
+.grocery-item-cost { font-variant-numeric: tabular-nums; }
+
+.price-badge {
+  margin-left: 0.4rem;
+  padding: 0.1rem 0.45rem;
+  border-radius: 9999px;
+  background: #fef3c7;
+  color: #92400e;
+  font-size: 0.7rem;
+  font-weight: 500;
+}
+
+.grocery-product-btn {
+  background: none;
+  border: none;
+  color: #2563eb;
+  font-size: 0.8rem;
+  cursor: pointer;
+  padding: 0.2rem 0;
+  min-width: 4.5rem;
+  text-align: right;
+}
+
+.grocery-total {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-top: 1rem;
+  padding: 0.75rem 1rem;
+  background: #fff;
+  border-radius: 8px;
+  box-shadow: 0 1px 3px rgba(0,0,0,0.07);
+}
+
+.product-picker { flex-basis: 100%; }
+
+.product-picker-search {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.product-picker-search input {
+  flex: 1;
+  min-width: 10rem;
+  padding: 0.4rem 0.6rem;
+  border: 1px solid #e5e7eb;
+  border-radius: 6px;
+  font: inherit;
+}
+
+.product-picker-search button {
+  padding: 0.4rem 0.8rem;
+  border-radius: 6px;
+  font-size: 0.875rem;
+}
+
+.product-picker-results {
+  list-style: none;
+  margin: 0.5rem 0 0;
+  padding: 0;
+  max-height: 16rem;
+  overflow-y: auto;
+}
+
+.product-picker-results li {
+  display: block;
+  padding: 0;
+  border: 0;
+}
+
+.product-picker-results button {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  width: 100%;
+  padding: 0.45rem 0.25rem;
+  background: none;
+  border: none;
+  border-top: 1px solid #f3f4f6;
+  text-align: left;
+  font: inherit;
+  font-size: 0.875rem;
+  cursor: pointer;
+}
+
+.product-picker-results button:hover { background: #f9fafb; }
+
+.product-picker-price { white-space: nowrap; }

@@ -1,4 +1,4 @@
-import { SELF } from "cloudflare:test";
+import { SELF, env } from "cloudflare:test";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 const STORE_ID = "60928d93-06fa-4d8f-92a6-8c359e7e846d";
@@ -26,6 +26,16 @@ const PRODUCTS: Record<string, unknown> = {
     displayName: "800g",
     sku: "9415522002738",
     price: 969,
+    saleType: "UNITS",
+    // The detail endpoint's shape: `promotions` is a summary, the terms are in `promotionList`.
+    promotions: { decals: ["5000"] },
+    promotionList: [
+      {
+        rewardType: "NEW_PRICE",
+        cardDependencyFlag: true,
+        promotionRewards: [{ rewardValue: 750, promotionConditions: [{ thresholdQuantity: 1 }] }],
+      },
+    ],
     ingredientStatement: "Low Fat Milk, Live Cultures (Milk)",
     allergenStatement: "Contains Milk",
     nutritionalInfo: {
@@ -47,6 +57,9 @@ const PRODUCTS: Record<string, unknown> = {
 };
 
 beforeAll(() => {
+  // Writing a meal embeds it, and these bindings have no local implementation.
+  vi.spyOn(env.AI!, "run").mockResolvedValue({ shape: [1, 768], data: [new Array(768).fill(0)] } as never);
+  vi.spyOn(env.MEAL_EMBEDDINGS!, "upsert").mockResolvedValue({ mutationId: "mock" } as never);
   vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
     const url = String(input instanceof Request ? input.url : input);
     if (url.endsWith("/api/user/get-current-user")) {
@@ -165,5 +178,35 @@ describe("supermarket tools", () => {
     expect((await call("supermarket_product_get", { product_id: "../store" })).isError).toBe(true);
     const missing = await call("supermarket_product_get", { product_id: "999-EA-000" });
     expect(missing).toMatchObject({ isError: true, text: "New World API request failed (HTTP 404)" });
+  });
+
+  it("prices the grocery list from linked products, at the current special", async () => {
+    await data("meal_plan_set", {
+      meals: [
+        {
+          date: "2026-05-07",
+          name: "Breakfast",
+          ingredients: [{ name: "Greek yoghurt", quantity: 1, unit: "kg" }, { name: "honey" }],
+        },
+      ],
+    });
+    await data("supermarket_product_link", { name: "greek yoghurt", product_id: "5223553-EA-000" });
+    const range = { date_from: "2026-05-07", date_to: "2026-05-07" };
+    const priced = await data<{ items: Array<Record<string, unknown>>; total: number; priced: number }>(
+      "grocery_list_price",
+      range,
+    );
+    expect(priced).toMatchObject({ total: 15, priced: 1 });
+    expect(priced.items.find((i) => i["name"] === "Greek yoghurt")).toMatchObject({
+      packs: 2,
+      price: 7.5,
+      regular_price: 9.69,
+      card_required: true,
+      cost: 15,
+    });
+    expect(priced.items.find((i) => i["name"] === "honey")).not.toHaveProperty("product");
+
+    await data("supermarket_product_unlink", { name: "GREEK YOGHURT" });
+    expect(await data("grocery_list_price", range)).toMatchObject({ total: 0, priced: 0 });
   });
 });

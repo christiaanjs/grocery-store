@@ -125,6 +125,9 @@ describe("tools/list", () => {
       "supermarket_product_search",
       "supermarket_product_get",
       "supermarket_macros_import",
+      "supermarket_product_link",
+      "supermarket_product_unlink",
+      "grocery_list_price",
     ]);
   });
 

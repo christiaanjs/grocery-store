@@ -5,7 +5,7 @@
 // (trundler shells out to curl for it, which a Worker can't do).
 
 import { parseNutrition } from "./foodstuffs-nutrition.ts";
-import type { ProductDetail, ProductSummary, SearchOptions, Store, SupermarketProvider } from "./types.ts";
+import type { Pricing, ProductDetail, ProductSummary, SearchOptions, Store, SupermarketProvider } from "./types.ts";
 
 const TIMEOUT_MS = 10_000;
 const STORE_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -25,18 +25,38 @@ export const NEW_WORLD: FoodstuffsBanner = {
   api: "https://api-prod.newworld.co.nz/v1/edge",
 };
 
+export interface NwPromotion {
+  rewardType?: string; // only NEW_PRICE is understood
+  rewardValue?: number; // cents: the new price, or the total for `threshold` items
+  threshold?: number; // >1 for multi-buy
+  limit?: number; // most items the promotion applies to; 0 = no limit
+  cardDependencyFlag?: boolean; // needs a Clubcard
+}
+
+// Product detail describes the same promotions in a nested shape.
+export interface NwDetailPromotion {
+  rewardType?: string;
+  cardDependencyFlag?: boolean;
+  promotionActivationLimit?: number;
+  promotionRewards?: Array<{
+    rewardValue?: number;
+    promotionConditions?: Array<{ thresholdQuantity?: number }>;
+  }>;
+}
+
 export interface NwSearchProduct {
   productId: string;
   name?: string;
   brand?: string;
   displayName?: string;
   availability?: string[];
+  saleType?: string; // UNITS, WEIGHT or BOTH
   singlePrice?: {
     price?: number; // cents
     promoId?: string;
     comparativePrice?: { pricePerUnit?: number; measureDescription?: string };
   };
-  promotions?: Array<{ rewardValue?: number; threshold?: number }>;
+  promotions?: NwPromotion[];
 }
 
 export interface NwNutrient {
@@ -56,7 +76,10 @@ export interface NwProductDetail {
   brand?: string;
   displayName?: string;
   sku?: string; // barcode for packaged goods, a short PLU code for fresh items
-  price?: number; // cents
+  price?: number; // cents, before any Clubcard special
+  saleType?: string;
+  promotionList?: NwDetailPromotion[]; // `promotions` here is only a summary object
+  weighable?: { avgWeightPerUnit?: number; avgWeightUoM?: string };
   ingredientStatement?: string;
   allergenStatement?: string;
   nutritionalInfo?: { noServesPerPack?: number; nutrients?: NwNutrient[] };
@@ -66,21 +89,61 @@ function dollars(cents: number | undefined): number | undefined {
   return cents === undefined ? undefined : Math.round(cents) / 100;
 }
 
+function fromDetail(promotions: NwDetailPromotion[] = []): NwPromotion[] {
+  return promotions.flatMap((p) =>
+    (p.promotionRewards ?? []).map((reward) => ({
+      rewardType: p.rewardType,
+      rewardValue: reward.rewardValue,
+      threshold: reward.promotionConditions?.[0]?.thresholdQuantity,
+      limit: p.promotionActivationLimit,
+      cardDependencyFlag: p.cardDependencyFlag,
+    })),
+  );
+}
+
+// Foodstuffs' `price` is the shelf price: Clubcard specials only appear in the promotions.
+function toPricing(
+  shelfCents: number | undefined,
+  saleType: string | undefined,
+  promotions: NwPromotion[] = [],
+): Pricing {
+  const usable = promotions.filter((p) => p.rewardType === "NEW_PRICE" && p.rewardValue !== undefined);
+  const cheapest = (list: NwPromotion[]) =>
+    list.sort((a, b) => a.rewardValue! / (a.threshold ?? 1) - b.rewardValue! / (b.threshold ?? 1))[0];
+  const single = cheapest(usable.filter((p) => (p.threshold ?? 1) <= 1));
+  const multi = cheapest(usable.filter((p) => (p.threshold ?? 1) > 1));
+  const special =
+    single && (shelfCents === undefined || single.rewardValue! <= shelfCents) ? single : undefined;
+  const current = special?.rewardValue ?? shelfCents;
+  return {
+    price: dollars(current),
+    regularPrice: shelfCents !== undefined && current! < shelfCents ? dollars(shelfCents) : undefined,
+    cardRequired: special?.cardDependencyFlag || undefined,
+    multiBuy: multi
+      ? {
+          quantity: multi.threshold!,
+          total: dollars(multi.rewardValue)!,
+          limit: multi.limit || undefined,
+          cardRequired: multi.cardDependencyFlag || undefined,
+        }
+      : undefined,
+    soldBy: saleType === "WEIGHT" || saleType === "BOTH" ? "kg" : "each",
+  };
+}
+
 function toSummary(p: NwSearchProduct): ProductSummary {
   const comparative = p.singlePrice?.comparativePrice;
-  const multiBuy = p.promotions?.find((promo) => (promo.threshold ?? 1) > 1 && promo.rewardValue !== undefined);
   return {
+    ...toPricing(p.singlePrice?.price, p.saleType, p.promotions),
     productId: p.productId,
     name: p.name,
     brand: p.brand,
     size: p.displayName,
-    price: dollars(p.singlePrice?.price),
     unitPrice:
       comparative?.pricePerUnit !== undefined
         ? `$${(comparative.pricePerUnit / 100).toFixed(2)}/${comparative.measureDescription ?? "unit"}`
         : undefined,
     onSpecial: Boolean(p.singlePrice?.promoId) || (p.promotions?.length ?? 0) > 0,
-    multiBuy: multiBuy ? `${multiBuy.threshold} for $${(multiBuy.rewardValue! / 100).toFixed(2)}` : undefined,
     availableOnline: p.availability?.includes("ONLINE"),
   };
 }
@@ -140,12 +203,14 @@ export class FoodstuffsProvider implements SupermarketProvider {
 
   async getProduct(storeId: string, productId: string): Promise<ProductDetail> {
     const p = await this.apiFetch<NwProductDetail>(`/store/${storeId}/product/${productId}`);
+    const { avgWeightPerUnit, avgWeightUoM } = p.weighable ?? {};
     return {
+      ...toPricing(p.price, p.saleType, fromDetail(p.promotionList)),
       productId: p.productId,
       name: p.name,
       brand: p.brand,
       size: p.displayName,
-      price: dollars(p.price),
+      averageUnitGrams: avgWeightUoM === "g" ? avgWeightPerUnit : undefined,
       barcode: p.sku && p.sku.length >= 8 ? p.sku : undefined,
       ingredients: p.ingredientStatement ?? null,
       allergens: p.allergenStatement ?? null,

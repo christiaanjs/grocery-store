@@ -249,6 +249,10 @@ Product, ingredient and nutrition search. Every tool takes an optional `provider
 | `supermarket_product_search` | Search with prices, optionally with nutrition for the top 5 |
 | `supermarket_product_get` | Ingredients, allergens, nutrition panel, barcode |
 | `supermarket_macros_import` | Save a product's panel to `ingredient_macros` |
+| `supermarket_product_link` / `_unlink` | Set which product an ingredient is bought as (`ingredient_products`) |
+| `grocery_list_price` | Grocery list with per-item cost and total |
+
+Only product links are stored. `grocery_list_price` looks prices up live, one request per linked item (at most 40), so specials are current. Foodstuffs' `price` field is the shelf price: card specials and multi-buys come from `promotions`. Pack counts are estimated in `src/supermarkets/pricing.ts`; when units can't be compared it assumes one pack and says so.
 
 The saved store is per household and used automatically; users can also pick it in the web app (Integrations tab).
 

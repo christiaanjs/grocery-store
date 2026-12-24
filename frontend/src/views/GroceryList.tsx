@@ -1,6 +1,7 @@
-import { useState, useEffect, useCallback } from "preact/hooks";
-import { getGroceryList, bulkUpdatePantry, getGoogleIntegrationStatus, exportGroceryListToKeep, AuthError } from "../api.ts";
-import type { GroceryItem } from "../api.ts";
+import { useState, useEffect, useCallback, useRef } from "preact/hooks";
+import { getGroceryList, bulkUpdatePantry, getGoogleIntegrationStatus, exportGroceryListToKeep, priceGroceryList, AuthError } from "../api.ts";
+import type { GroceryItem, GroceryPricing, PricedGroceryItem } from "../api.ts";
+import { ProductPicker } from "./ProductPicker.tsx";
 import { localDateStr } from "../hooks/useUrlState.ts";
 
 function addDays(date: Date, days: number): Date {
@@ -17,6 +18,20 @@ function formatItem(item: GroceryItem): string {
 
 function itemKey(item: GroceryItem): string {
   return item.name;
+}
+
+function priceDetail(line: PricedGroceryItem): string {
+  const parts = [line.product?.label ?? ""];
+  if (line.packs !== undefined && line.price !== undefined) parts.push(`${line.packs} × $${line.price.toFixed(2)}`);
+  if (line.kg !== undefined && line.price !== undefined) parts.push(`${line.kg} kg × $${line.price.toFixed(2)}/kg`);
+  if (line.cost === undefined && line.price !== undefined) {
+    parts.push(`$${line.price.toFixed(2)}${line.sold_by === "kg" ? "/kg" : ""}`);
+  }
+  if (line.regular_price !== undefined) parts.push(`usually $${line.regular_price.toFixed(2)}`);
+  if (line.card_required) parts.push("with card");
+  if (line.multi_buy) parts.push(line.multi_buy);
+  if (line.note) parts.push(line.note);
+  return parts.filter(Boolean).join(" · ");
 }
 
 function toClipboardText(items: GroceryItem[], groupByCategory: boolean): string {
@@ -56,6 +71,30 @@ export function GroceryList({ onAuthError }: { onAuthError: (err: unknown) => vo
   const [exporting, setExporting] = useState(false);
   const [exportUrl, setExportUrl] = useState<string | null>(null);
 
+  // Prices load separately: they're live lookups and shouldn't hold up the list.
+  const [pricing, setPricing] = useState<GroceryPricing | null>(null);
+  const [priceError, setPriceError] = useState<string | null>(null);
+  const [pricingBusy, setPricingBusy] = useState(false);
+  const [picking, setPicking] = useState<string | null>(null);
+  const latestPricing = useRef(0);
+
+  const loadPrices = useCallback(async () => {
+    const request = ++latestPricing.current;
+    setPricingBusy(true);
+    setPriceError(null);
+    try {
+      const result = await priceGroceryList(from, to, includeKeepInStock);
+      if (request === latestPricing.current) setPricing(result);
+    } catch (err) {
+      if (request !== latestPricing.current) return;
+      onAuthError(err);
+      setPricing(null);
+      setPriceError(err instanceof Error ? err.message : "Failed to load prices");
+    } finally {
+      if (request === latestPricing.current) setPricingBusy(false);
+    }
+  }, [from, to, includeKeepInStock, onAuthError]);
+
   useEffect(() => {
     getGoogleIntegrationStatus()
       .then(s => setKeepConnected(s.connected))
@@ -70,6 +109,8 @@ export function GroceryList({ onAuthError }: { onAuthError: (err: unknown) => vo
     setError(null);
     setSelected(new Set());
     setExportUrl(null);
+    setPicking(null);
+    setPricing(null);
     try {
       setItems(await getGroceryList(from, to, includeKeepInStock));
     } catch (err) {
@@ -82,7 +123,8 @@ export function GroceryList({ onAuthError }: { onAuthError: (err: unknown) => vo
 
   useEffect(() => {
     void load();
-  }, [load]);
+    void loadPrices();
+  }, [load, loadPrices]);
 
   async function copyToClipboard() {
     try {
@@ -142,6 +184,7 @@ export function GroceryList({ onAuthError }: { onAuthError: (err: unknown) => vo
         })),
       );
       await load();
+      void loadPrices();
     } catch (err) {
       onAuthError(err);
       setError(err instanceof Error ? err.message : "Failed to update pantry");
@@ -152,6 +195,7 @@ export function GroceryList({ onAuthError }: { onAuthError: (err: unknown) => vo
 
   function renderItem(item: GroceryItem) {
     const key = itemKey(item);
+    const line = pricing?.items.find((i) => i.name === item.name);
     return (
       <li key={key} class={`grocery-item${selected.has(key) ? " grocery-item--selected" : ""}`}>
         <input
@@ -160,7 +204,33 @@ export function GroceryList({ onAuthError }: { onAuthError: (err: unknown) => vo
           checked={selected.has(key)}
           onChange={() => toggleItem(key)}
         />
-        <span>{formatItem(item)}</span>
+        <div class="grocery-item-main">
+          <span>
+            {formatItem(item)}
+            {line?.regular_price !== undefined && <span class="price-badge">Special</span>}
+          </span>
+          {line?.product && <span class="grocery-price-note">{priceDetail(line)}</span>}
+        </div>
+        {line?.cost !== undefined && <span class="grocery-item-cost">${line.cost.toFixed(2)}</span>}
+        {line && (
+          <button
+            type="button"
+            class="grocery-product-btn"
+            aria-expanded={picking === key}
+            onClick={() => setPicking(picking === key ? null : key)}
+          >
+            {picking === key ? "Close" : line.product ? "Change" : "Add price"}
+          </button>
+        )}
+        {picking === key && (
+          <ProductPicker
+            ingredient={item.name}
+            linked={line?.product !== undefined}
+            onChanged={() => void loadPrices()}
+            onClose={() => setPicking(null)}
+            onAuthError={onAuthError}
+          />
+        )}
       </li>
     );
   }
@@ -215,6 +285,27 @@ export function GroceryList({ onAuthError }: { onAuthError: (err: unknown) => vo
           )}
         </div>
         {list}
+        {pricing && (
+          <div class="grocery-total">
+            <span>
+              Estimated total
+              <span class="grocery-price-note">
+                {pricing.priced} of {pricing.items.length} items priced
+                {pricing.store ? ` at ${pricing.store}` : ""}
+                {pricingBusy ? " · updating…" : ""}
+              </span>
+            </span>
+            <strong>${pricing.total.toFixed(2)}</strong>
+          </div>
+        )}
+        {!pricing && pricingBusy && <p class="grocery-price-note">Loading prices…</p>}
+        {priceError && (
+          <p class="grocery-price-note">
+            {priceError.includes("store selected")
+              ? "Choose a store under Integrations to see prices."
+              : `Prices unavailable: ${priceError}`}
+          </p>
+        )}
       </>
     );
   }

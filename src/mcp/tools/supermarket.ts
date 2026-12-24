@@ -1,17 +1,26 @@
 import type { ToolDefinition, ToolResult } from "../../types.ts";
 import {
+  deleteIngredientProduct,
   getIngredientMacrosByName,
+  listIngredientProducts,
+  setIngredientProduct,
   listPreferences,
   setPreference,
   upsertIngredientMacros,
 } from "../../db/queries.ts";
+import { GROCERY_RANGE_SCHEMA, loadGroceryList } from "./grocery.ts";
+import { estimatePurchase } from "../../supermarkets/pricing.ts";
 import { DEFAULT_PROVIDER_ID, PROVIDERS, getProvider } from "../../supermarkets/index.ts";
-import type { ProductDetail, ProductSummary, SupermarketProvider } from "../../supermarkets/types.ts";
+import type { Pricing, ProductDetail, ProductSummary, SupermarketProvider } from "../../supermarkets/types.ts";
+import type { GroceryItem, GroceryPricing, PricedGroceryItem } from "../../../types/shared.ts";
 
 const DEFAULT_RESULTS = 10;
 const MAX_RESULTS = 20;
 // Nutrition needs one extra request per product, so it is limited to the top few results.
 const MAX_NUTRITION_LOOKUPS = 5;
+// Each priced item is one request to the chain; Workers cap requests per invocation.
+const MAX_PRICE_LOOKUPS = 40;
+const PRICE_LOOKUP_BATCH = 6;
 
 const PROVIDER_SCHEMA = {
   type: "string",
@@ -100,6 +109,35 @@ export const SUPERMARKET_TOOLS: ToolDefinition[] = [
       required: ["product_id", "name"],
     },
   },
+  {
+    name: "supermarket_product_link",
+    description:
+      "Remember which product the household buys for an ingredient, so grocery_list_price can price it. Replaces any earlier link for that ingredient.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        provider: PROVIDER_SCHEMA,
+        name: { type: "string", description: "Ingredient name exactly as used on the grocery list." },
+        product_id: { type: "string", description: "Product id from supermarket_product_search." },
+      },
+      required: ["name", "product_id"],
+    },
+  },
+  {
+    name: "supermarket_product_unlink",
+    description: "Remove the product linked to an ingredient.",
+    inputSchema: {
+      type: "object",
+      properties: { provider: PROVIDER_SCHEMA, name: { type: "string", description: "Ingredient name." } },
+      required: ["name"],
+    },
+  },
+  {
+    name: "grocery_list_price",
+    description:
+      "Price the grocery list using each ingredient's linked product, at today's prices including specials. Returns per-item cost, the total, and which items still need a product linked.",
+    inputSchema: { type: "object", properties: { provider: PROVIDER_SCHEMA, ...GROCERY_RANGE_SCHEMA } },
+  },
 ];
 
 function json(value: unknown): ToolResult {
@@ -125,18 +163,33 @@ async function savedStore(
   return { id: preference.value, name: preference.notes ?? undefined };
 }
 
+function toPriceFields(p: Pricing) {
+  return {
+    price: p.price,
+    regular_price: p.regularPrice,
+    card_required: p.cardRequired,
+    multi_buy: p.multiBuy
+      ? `${p.multiBuy.quantity} for $${p.multiBuy.total.toFixed(2)}${p.multiBuy.cardRequired ? " with card" : ""}`
+      : undefined,
+    sold_by: p.soldBy,
+  };
+}
+
 function toSearchResult(p: ProductSummary) {
   return {
     product_id: p.productId,
     name: p.name,
     brand: p.brand,
     size: p.size,
-    price: p.price,
+    ...toPriceFields(p),
     unit_price: p.unitPrice,
     on_special: p.onSpecial || undefined,
-    multi_buy: p.multiBuy,
     available_online: p.availableOnline,
   };
+}
+
+function productLabel(p: ProductDetail): string {
+  return [p.brand, p.name, p.size].filter(Boolean).join(" ");
 }
 
 function toProductResult(p: ProductDetail) {
@@ -146,7 +199,7 @@ function toProductResult(p: ProductDetail) {
     name: p.name,
     brand: p.brand,
     size: p.size,
-    price: p.price,
+    ...toPriceFields(p),
     barcode: p.barcode,
     ingredients: p.ingredients,
     allergens: p.allergens,
@@ -177,7 +230,7 @@ async function importMacros(
 
   const product = await provider.getProduct(storeId, productId);
   const panel = product.nutrition[basis];
-  const label = [product.brand, product.name, product.size].filter(Boolean).join(" ");
+  const label = productLabel(product);
   if (!panel || panel.calories === null) {
     return fail(
       `${provider.name} has no usable ${basis} nutrition panel for "${label}". Try another product, or enter values with ingredient_macros_set.`,
@@ -221,6 +274,61 @@ async function importMacros(
   });
 }
 
+async function priceItem(
+  item: Pick<GroceryItem, "quantity" | "unit">,
+  link: { product_id: string; label: string },
+  provider: SupermarketProvider,
+  storeId: string,
+): Promise<Partial<PricedGroceryItem>> {
+  const linked = { product_id: link.product_id, label: link.label };
+  try {
+    const product = await provider.getProduct(storeId, link.product_id);
+    return {
+      product: { ...linked, size: product.size },
+      ...toPriceFields(product),
+      ...estimatePurchase(item, product),
+    };
+  } catch (error) {
+    console.error("Price lookup failed", { productId: link.product_id, error });
+    return { product: linked, note: "Couldn't get a price at this store" };
+  }
+}
+
+async function priceGroceryList(
+  args: Record<string, unknown>,
+  db: D1Database,
+  householdId: string,
+  provider: SupermarketProvider,
+  store: { id: string; name: string | undefined },
+): Promise<ToolResult> {
+  const [list, links] = await Promise.all([
+    loadGroceryList(args, db, householdId),
+    listIngredientProducts(db, householdId, provider.id),
+  ]);
+  const byName = new Map(links.map((l) => [l.name.toLowerCase(), l]));
+  const items: PricedGroceryItem[] = list.map(({ name, quantity, unit }) => ({ name, quantity, unit }));
+
+  const linked = items.filter((item) => byName.has(item.name.toLowerCase()));
+  for (const item of linked.slice(MAX_PRICE_LOOKUPS)) item.note = "Not priced — too many items at once";
+  const lookups = linked.slice(0, MAX_PRICE_LOOKUPS);
+  for (let i = 0; i < lookups.length; i += PRICE_LOOKUP_BATCH) {
+    await Promise.all(
+      lookups.slice(i, i + PRICE_LOOKUP_BATCH).map(async (item) => {
+        Object.assign(item, await priceItem(item, byName.get(item.name.toLowerCase())!, provider, store.id));
+      }),
+    );
+  }
+
+  const costs = items.flatMap((item) => (item.cost === undefined ? [] : [item.cost]));
+  const result: GroceryPricing = {
+    store: store.name,
+    items,
+    total: Math.round(costs.reduce((sum, cost) => sum + cost, 0) * 100) / 100,
+    priced: costs.length,
+  };
+  return json(result);
+}
+
 async function dispatch(
   name: string,
   args: Record<string, unknown>,
@@ -250,6 +358,11 @@ async function dispatch(
     });
   }
 
+  if (name === "supermarket_product_unlink") {
+    if (typeof args["name"] !== "string") return fail("name is required");
+    return json({ removed: await deleteIngredientProduct(db, householdId, provider.id, args["name"].trim()) });
+  }
+
   const store = await savedStore(db, householdId, provider);
   if (!store) {
     return fail(
@@ -257,6 +370,8 @@ async function dispatch(
     );
   }
   const storeId = store.id;
+
+  if (name === "grocery_list_price") return priceGroceryList(args, db, householdId, provider, store);
 
   if (name === "supermarket_product_search") {
     const query = typeof args["query"] === "string" ? args["query"].trim() : "";
@@ -286,6 +401,14 @@ async function dispatch(
   const productId = typeof args["product_id"] === "string" ? args["product_id"] : "";
   if (!provider.isProductId(productId)) {
     return fail("product_id is required, in the form returned by supermarket_product_search");
+  }
+  if (name === "supermarket_product_link") {
+    const ingredient = typeof args["name"] === "string" ? args["name"].trim() : "";
+    if (ingredient === "") return fail("name is required");
+    const product = await provider.getProduct(storeId, productId);
+    const link = { name: ingredient, provider: provider.id, productId: product.productId, label: productLabel(product) };
+    await setIngredientProduct(db, householdId, link);
+    return json({ name: link.name, product_id: link.productId, label: link.label });
   }
   if (name === "supermarket_product_get") return json(toProductResult(await provider.getProduct(storeId, productId)));
   if (name === "supermarket_macros_import") return importMacros(args, db, householdId, provider, storeId, productId);

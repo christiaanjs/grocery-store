@@ -86,3 +86,39 @@ export interface NutritionTotals {
   saturated_fat_g: number;
   sodium_mg: number;
 }
+
+export interface SupermarketProduct {
+  product_id: string;
+  name?: string;
+  brand?: string;
+  size?: string;
+  price?: number;
+  regular_price?: number;
+  card_required?: boolean;
+  multi_buy?: string;
+  sold_by: "each" | "kg";
+}
+
+export interface PricedGroceryItem {
+  name: string;
+  quantity?: number;
+  unit?: string;
+  // Absent when no product is linked to this ingredient.
+  product?: { product_id: string; label: string; size?: string };
+  price?: number;
+  regular_price?: number;
+  card_required?: boolean;
+  multi_buy?: string;
+  sold_by?: "each" | "kg";
+  packs?: number;
+  kg?: number;
+  cost?: number;
+  note?: string;
+}
+
+export interface GroceryPricing {
+  store: string | undefined;
+  items: PricedGroceryItem[];
+  total: number;
+  priced: number;
+}

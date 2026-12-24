@@ -1,6 +1,6 @@
 import { getValidToken, clearTokens } from "./auth.ts";
-export type { PantryItem, MealIngredient, MealEntryData, GroceryItem, IngredientMacrosData, FoodLogEntryData, NutritionTotals } from "../../types/shared.ts";
-import type { PantryItem, MealIngredient, MealEntryData, GroceryItem, IngredientMacrosData, FoodLogEntryData, NutritionTotals } from "../../types/shared.ts";
+export type { PantryItem, MealIngredient, MealEntryData, GroceryItem, IngredientMacrosData, FoodLogEntryData, NutritionTotals, SupermarketProduct, PricedGroceryItem, GroceryPricing } from "../../types/shared.ts";
+import type { PantryItem, MealIngredient, MealEntryData, GroceryItem, IngredientMacrosData, FoodLogEntryData, NutritionTotals, SupermarketProduct, GroceryPricing } from "../../types/shared.ts";
 
 const WORKER_BASE = import.meta.env.VITE_WORKER_URL ?? "";
 
@@ -306,3 +306,19 @@ export const listSupermarketStores = () =>
 
 export const setSupermarketStore = (storeId: string) =>
   mcpCall<{ store: SupermarketStore }>("supermarket_store_set", { store_id: storeId });
+
+export const searchSupermarketProducts = (query: string) =>
+  mcpCall<{ products: SupermarketProduct[] }>("supermarket_product_search", { query });
+
+export const linkIngredientProduct = (name: string, productId: string) =>
+  mcpCall<{ name: string }>("supermarket_product_link", { name, product_id: productId });
+
+export const unlinkIngredientProduct = (name: string) =>
+  mcpCall<{ removed: boolean }>("supermarket_product_unlink", { name });
+
+export const priceGroceryList = (dateFrom: string, dateTo: string, includeKeepInStock = true) =>
+  mcpCall<GroceryPricing>("grocery_list_price", {
+    date_from: dateFrom,
+    date_to: dateTo,
+    include_keep_in_stock: includeKeepInStock,
+  });

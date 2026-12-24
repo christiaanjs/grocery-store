@@ -874,3 +874,56 @@ export async function deleteFoodLogEntries(
   }
   return changes;
 }
+
+// ── Ingredient → supermarket product links ───────────────────────────────
+
+export interface IngredientProduct {
+  household_id: string;
+  name: string;
+  provider: string;
+  product_id: string;
+  label: string;
+  updated_at: number;
+}
+
+export async function listIngredientProducts(
+  db: D1Database,
+  householdId: string,
+  provider: string,
+): Promise<IngredientProduct[]> {
+  const result = await db
+    .prepare("SELECT * FROM ingredient_products WHERE household_id = ? AND provider = ? ORDER BY name")
+    .bind(householdId, provider)
+    .all<IngredientProduct>();
+  return result.results;
+}
+
+export async function setIngredientProduct(
+  db: D1Database,
+  householdId: string,
+  link: { name: string; provider: string; productId: string; label: string },
+): Promise<void> {
+  await db.batch([
+    db
+      .prepare("DELETE FROM ingredient_products WHERE household_id = ? AND provider = ? AND lower(name) = lower(?)")
+      .bind(householdId, link.provider, link.name),
+    db
+      .prepare(
+        "INSERT INTO ingredient_products (household_id, name, provider, product_id, label, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
+      )
+      .bind(householdId, link.name, link.provider, link.productId, link.label, Date.now()),
+  ]);
+}
+
+export async function deleteIngredientProduct(
+  db: D1Database,
+  householdId: string,
+  provider: string,
+  name: string,
+): Promise<boolean> {
+  const result = await db
+    .prepare("DELETE FROM ingredient_products WHERE household_id = ? AND provider = ? AND lower(name) = lower(?)")
+    .bind(householdId, provider, name)
+    .run();
+  return result.meta.changes > 0;
+}
