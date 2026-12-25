@@ -1703,3 +1703,67 @@ button {
 .target--below { background: #fffbeb; color: #92400e; }
 .target--unknown { background: #f3f4f6; color: #4b5563; }
 .budget-badge { margin-left: 0.5rem; padding: 0.15rem 0.5rem; border-radius: 4px; font-size: 0.8rem; }
+
+/* ── Meal agenda (phones) ─────────────────────────────────────────────────── */
+
+.modal label.meal-date { display: flex; align-items: center; gap: 0.5rem; }
+.meal-date input { font: inherit; padding: 0.35rem 0.5rem; border: 1px solid #d1d5db; border-radius: 6px; }
+.meal-move-hint { margin: 0; font-size: 0.8rem; color: #92400e; }
+
+.agenda { display: flex; flex-direction: column; gap: 0.5rem; }
+.agenda-toolbar { display: flex; align-items: center; gap: 0.5rem; }
+.agenda-toolbar h2 { flex: 1; margin: 0; font-size: 1.05rem; text-align: center; }
+.agenda-toolbar button {
+  min-height: 44px;
+  min-width: 44px;
+  padding: 0 1rem;
+  border: 1px solid #e5e7eb;
+  border-radius: 6px;
+  background: #fff;
+  color: #111;
+  font-size: 0.9rem;
+}
+.agenda-toolbar .agenda-view { flex: 1; }
+.agenda-toolbar .agenda-view.active { background: #111; border-color: #111; color: #fff; }
+
+.agenda-day {
+  background: #fff;
+  border-radius: 8px;
+  box-shadow: 0 1px 3px rgba(0,0,0,0.07);
+  padding: 0.25rem 0.75rem 0.5rem;
+}
+.agenda-day--today { box-shadow: 0 0 0 2px #111; }
+.agenda-day header { display: flex; justify-content: space-between; align-items: center; }
+.agenda-day-name, .agenda-add { min-height: 40px; border: none; background: none; padding: 0; color: #111; font-size: 0.9rem; }
+.agenda-day-name { display: flex; align-items: center; gap: 0.5rem; font-weight: 600; }
+.agenda-day-name small { color: #6b7280; font-weight: 400; }
+.agenda-add { padding-left: 1rem; color: #4b5563; }
+.agenda-empty { margin: 0; font-size: 0.8rem; color: #9ca3af; }
+.agenda-meal {
+  display: block;
+  width: 100%;
+  min-height: 44px;
+  margin-top: 0.35rem;
+  padding: 0.35rem 0.6rem;
+  border: none;
+  border-left: 4px solid var(--fc-event-bg-color, #3788d8);
+  border-radius: 4px;
+  background: #f9fafb;
+  color: #111;
+  text-align: left;
+  font-size: 0.95rem;
+}
+.agenda-meal > small { display: block; font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.05em; color: #6b7280; }
+.agenda-detail { display: block; margin-top: 0.35rem; font-size: 0.8rem; color: #4b5563; }
+ol.agenda-detail { padding-left: 1.2rem; }
+
+@media (max-width: 700px) {
+  /* 16px stops iOS zooming in when a field is focused. */
+  .modal input[type], .modal select, .modal textarea { font-size: 16px; }
+  /* Give the ingredient name the room; quantity and unit are short. */
+  .ingredient-row input { min-width: 0; }
+  .ingredient-row input[type="number"] { flex-basis: 64px; }
+  .ingredient-row input[type="text"]:not(:first-child) { flex: 0 0 72px; }
+  /* The day cards are the cards here. */
+  .meal-plan-view { background: none; box-shadow: none; padding: 0; }
+}
