@@ -319,8 +319,8 @@ export const setPlanTargets = (targets: {
   servings: number | null;
 }) => mcpCall<PlanTargets>("plan_targets_set", targets as unknown as Record<string, unknown>);
 
-export const evaluatePlan = (dateFrom: string, dateTo: string) =>
-  mcpCall<PlanEvaluation>("meal_plan_evaluate", { date_from: dateFrom, date_to: dateTo });
+export const evaluatePlan = (dateFrom: string, dateTo: string, opts: { costs?: boolean } = {}) =>
+  mcpCall<PlanEvaluation>("meal_plan_evaluate", { date_from: dateFrom, date_to: dateTo, ...opts });
 
 export const exportGroceryListToKeep = (params: {
   date_from: string;

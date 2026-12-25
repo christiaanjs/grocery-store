@@ -257,7 +257,7 @@ Tools: `ingredient_list` (with possible duplicates), `ingredient_get`, `ingredie
 
 ### Plan evaluation
 
-`plan_targets_set` saves per-person daily nutrient ranges, a weekly budget and default servings (preference `nutrition_targets`). `meal_plan_evaluate` scores a draft (`meals`, unsaved) or the saved plan against them (`src/mcp/tools/plan.ts`). The web app's Targets tab edits the targets and evaluates the saved plan. A target is `unknown` when missing values could change the answer, and so is the budget when something is unpriced.
+`plan_targets_set` saves per-person daily nutrient ranges, a weekly budget and default servings (preference `nutrition_targets`). `meal_plan_evaluate` scores a draft (`meals`, unsaved) or the saved plan against them (`src/mcp/tools/plan.ts`). The web app's Targets tab edits the targets and evaluates the saved plan. The Nutrition tab's daily log shows the day's planned meals beside what was logged (`costs: false` skips pricing). A target is `unknown` when missing values could change the answer, and so is the budget when something is unpriced.
 
 ### Supermarket tools
 

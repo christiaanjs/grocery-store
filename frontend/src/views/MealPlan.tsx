@@ -1,4 +1,4 @@
-import { useState, useEffect } from "preact/hooks";
+import { useState, useEffect, useRef } from "preact/hooks";
 import type { ComponentType } from "preact";
 import _FullCalendar from "@fullcalendar/react";
 // @fullcalendar/react is a React class component; cast to Preact ComponentType to work with preact/compat aliasing at runtime.
@@ -9,6 +9,9 @@ import type { DateClickArg } from "@fullcalendar/interaction";
 import type { DatesSetArg, EventClickArg, EventInput, EventDropArg } from "@fullcalendar/core";
 import { getMealPlan, setMeals, deleteMeals, moveMeal, MEAL_SLOTS, type MealSlot, getMealFeedback, setMealFeedback, logMealToFoodLog, type MealEntryData, type MealFeedback } from "../api.ts";
 import { replaceUrl, inferInitialView, localDateStr } from "../hooks/useUrlState.ts";
+import { useMediaQuery } from "../hooks/useMediaQuery.ts";
+import { MealAgenda } from "./MealAgenda.tsx";
+import { addDays } from "../agenda.ts";
 
 interface Props {
   onAuthError: (err: unknown) => void;
@@ -51,33 +54,36 @@ export function MealPlan({ onAuthError, initialFrom, initialTo }: Props) {
   const [error, setError] = useState<string | null>(null);
   const [range, setRange] = useState<{ from: string; to: string } | null>(null);
 
+  const narrow = useMediaQuery("(max-width: 700px)");
+  const params = new URLSearchParams(location.search);
+  const shown = { from: params.get("from") ?? initialFrom, to: params.get("to") ?? initialTo };
+  const latest = useRef(0);
+
+  // Paging quickly can finish out of order, so only the newest request is shown.
   async function reload(from: string, to: string) {
-    setMealsState(await getMealPlan(from, to));
+    const request = ++latest.current;
+    const next = await getMealPlan(from, to);
+    if (request === latest.current) setMealsState(next);
   }
 
   // ── Load meals whenever the visible date range changes ─────────────────
 
-  async function onDatesSet({ startStr, endStr, view }: DatesSetArg) {
-    // Use currentStart/currentEnd (canonical month/week boundary) for the URL so refreshing
-    // doesn't drift backwards via FullCalendar's overflow padding days.
-    replaceUrl({
-      tab: "meals",
-      filter: "all",
-      search: "",
-      category: undefined,
-      from: localDateStr(view.currentStart),
-      to: localDateStr(view.currentEnd),
-    });
+  async function showRange(from: string, to: string, urlFrom: string, urlTo: string) {
+    replaceUrl({ tab: "meals", filter: "all", search: "", category: undefined, from: urlFrom, to: urlTo });
     setError(null);
     try {
-      const from = startStr.slice(0, 10);
-      const to = endStr.slice(0, 10);
       setRange({ from, to });
       await reload(from, to);
     } catch (err) {
       onAuthError(err);
       setError(err instanceof Error ? err.message : "Failed to load meals");
     }
+  }
+
+  function onDatesSet({ startStr, endStr, view }: DatesSetArg) {
+    // Use currentStart/currentEnd (canonical month/week boundary) for the URL so refreshing
+    // doesn't drift backwards via FullCalendar's overflow padding days.
+    void showRange(startStr.slice(0, 10), endStr.slice(0, 10), localDateStr(view.currentStart), localDateStr(view.currentEnd));
   }
 
   // ── Drag-and-drop: move or swap ────────────────────────────────────────
@@ -100,7 +106,7 @@ export function MealPlan({ onAuthError, initialFrom, initialTo }: Props) {
   const takenOn = (date: string) => meals.filter(m => m.date === date).map(slotOf);
 
   // Clicking the day adds a meal; clicking a meal edits it.
-  function onDateClick({ dateStr }: DateClickArg) {
+  function openDay(dateStr: string) {
     const taken = takenOn(dateStr);
     // A full day has nothing to add, so open its dinner.
     const full = NEW_SLOT_ORDER.every(s => taken.includes(s));
@@ -108,8 +114,7 @@ export function MealPlan({ onAuthError, initialFrom, initialTo }: Props) {
     setModal({ date: dateStr, taken, existing });
   }
 
-  function onEventClick({ event }: EventClickArg) {
-    const meal = (event.extendedProps as { meal: MealEntryData }).meal;
+  function openMeal(meal: MealEntryData) {
     setModal({ date: meal.date, taken: takenOn(meal.date), existing: meal });
   }
 
@@ -122,8 +127,10 @@ export function MealPlan({ onAuthError, initialFrom, initialTo }: Props) {
     try {
       const { date, slot } = entry;
       const previous = modal?.existing;
-      // Changing the slot is a move, so the rating goes with the meal.
-      if (previous && slotOf(previous) !== slot) await moveMeal({ date, slot: slotOf(previous) }, { date, slot });
+      // Changing the date or slot is a move, so the rating goes with the meal.
+      if (previous && (previous.date !== date || slotOf(previous) !== slot)) {
+        await moveMeal({ date: previous.date, slot: slotOf(previous) }, { date, slot });
+      }
       await setMeals([entry]);
       if (feedback && (feedback.rating !== undefined || feedback.notes || feedback.tags?.length)) {
         await setMealFeedback({ date, slot, ...feedback });
@@ -151,20 +158,31 @@ export function MealPlan({ onAuthError, initialFrom, initialTo }: Props) {
     <div class="meal-plan-view">
       {error && <p class="inline-error">{error}</p>}
 
-      <FullCalendar
-        plugins={[dayGridPlugin, interactionPlugin]}
-        initialView={inferInitialView(initialFrom, initialTo)}
-        initialDate={initialFrom}
-        headerToolbar={{ left: "prev,next today", center: "title", right: "dayGridMonth,dayGridWeek" }}
-        editable={true}
-        events={toCalendarEvents(meals)}
-        eventOrder="slotIndex"
-        datesSet={onDatesSet}
-        eventDrop={onEventDrop}
-        dateClick={onDateClick}
-        eventClick={onEventClick}
-        height="auto"
-      />
+      {narrow ? (
+        <MealAgenda
+          meals={meals}
+          initialFrom={shown.from}
+          initialTo={shown.to}
+          onRange={(from, end) => void showRange(from, addDays(end, -1), from, end)}
+          onAdd={openDay}
+          onEdit={openMeal}
+        />
+      ) : (
+        <FullCalendar
+          plugins={[dayGridPlugin, interactionPlugin]}
+          initialView={inferInitialView(shown.from, shown.to)}
+          initialDate={shown.from}
+          headerToolbar={{ left: "prev,next today", center: "title", right: "dayGridMonth,dayGridWeek" }}
+          editable={true}
+          events={toCalendarEvents(meals)}
+          eventOrder="slotIndex"
+          datesSet={onDatesSet}
+          eventDrop={onEventDrop}
+          dateClick={({ dateStr }: DateClickArg) => openDay(dateStr)}
+          eventClick={({ event }: EventClickArg) => openMeal((event.extendedProps as { meal: MealEntryData }).meal)}
+          height="auto"
+        />
+      )}
 
       {modal && (
         <MealModal
@@ -195,6 +213,8 @@ interface MealModalProps {
 
 function MealModal({ date, taken, existing, onSave, onDelete, onClose, onAuthError }: MealModalProps) {
   const savedSlot = existing ? slotOf(existing) : null;
+  const [day, setDay] = useState(date);
+  const moving = !!existing && day !== date;
   const [slot, setSlot] = useState<MealSlot>(savedSlot ?? NEW_SLOT_ORDER.find(s => !taken.includes(s)) ?? "dinner");
   const [servings, setServings] = useState(existing?.servings != null ? String(existing.servings) : "");
   const [portions, setPortions] = useState("1");
@@ -251,7 +271,7 @@ function MealModal({ date, taken, existing, onSave, onDelete, onClose, onAuthErr
   }, [date, existing]);
 
   function handleSave() {
-    if (!name.trim()) return;
+    if (!name.trim() || !day) return;
     const cleanedIngredients = ingredients
       .filter(i => i.name.trim())
       .map(i => ({
@@ -269,7 +289,7 @@ function MealModal({ date, taken, existing, onSave, onDelete, onClose, onAuthErr
       : null;
     onSave(
       {
-        date,
+        date: day,
         slot,
         name: name.trim(),
         servings: Number(servings) > 0 ? Number(servings) : null,
@@ -292,7 +312,7 @@ function MealModal({ date, taken, existing, onSave, onDelete, onClose, onAuthErr
             Meal
             <select value={slot} onChange={e => setSlot((e.target as HTMLSelectElement).value as MealSlot)}>
               {MEAL_SLOTS.map(s => (
-                <option key={s} value={s} disabled={s !== savedSlot && taken.includes(s)}>{slotLabel(s)}</option>
+                <option key={s} value={s} disabled={!moving && s !== savedSlot && taken.includes(s)}>{slotLabel(s)}</option>
               ))}
             </select>
           </label>
@@ -308,6 +328,16 @@ function MealModal({ date, taken, existing, onSave, onDelete, onClose, onAuthErr
             />
           </label>
         </div>
+
+        {existing && (
+          <>
+            <label class="meal-date">
+              Date
+              <input type="date" value={day} onInput={e => setDay((e.target as HTMLInputElement).value)} />
+            </label>
+            {moving && <p class="meal-move-hint">Saving moves this meal, swapping with any meal already in that slot.</p>}
+          </>
+        )}
 
         <label>Meal name</label>
         <input
@@ -429,7 +459,7 @@ function MealModal({ date, taken, existing, onSave, onDelete, onClose, onAuthErr
             <button class="btn-danger" onClick={() => onDelete(date, savedSlot!)}>Delete</button>
           )}
           <button class="btn-secondary" onClick={onClose}>Cancel</button>
-          <button class="btn-primary" onClick={handleSave} disabled={!name.trim()}>
+          <button class="btn-primary" onClick={handleSave} disabled={!name.trim() || !day}>
             Save
           </button>
         </div>

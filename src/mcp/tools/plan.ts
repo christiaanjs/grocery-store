@@ -94,6 +94,7 @@ export const PLAN_TOOLS: ToolDefinition[] = [
         date_from: { type: "string", description: "Saved plan: first date. Defaults to today." },
         date_to: { type: "string", description: "Saved plan: last date. Defaults to six days after date_from." },
         servings: { type: "number", description: "People a meal feeds when it doesn't say. Defaults to the saved servings, else 1." },
+        costs: { type: "boolean", description: "Set false to skip pricing when only nutrition is wanted." },
         provider: { type: "string", enum: PROVIDERS.map((p) => p.id), description: "Supermarket chain to price with." },
       },
     },
@@ -225,7 +226,7 @@ async function evaluate(args: Record<string, unknown>, db: D1Database, household
   const [pantry, links, store, known, profiles] = await Promise.all([
     listPantryItems(db, householdId),
     listIngredientProducts(db, householdId, provider.id),
-    savedStore(db, householdId, provider),
+    args["costs"] === false ? undefined : savedStore(db, householdId, provider),
     loadIngredientNames(db, householdId),
     listIngredientMacros(db, householdId),
   ]);
@@ -331,7 +332,7 @@ async function evaluate(args: Record<string, unknown>, db: D1Database, household
             ? {}
             : { budget, against_budget: total > budget ? ("over" as const) : unpriced.length > 0 ? ("unknown" as const) : ("within" as const) }),
         }
-      : { unavailable: `No ${provider.name} store selected` },
+      : { unavailable: args["costs"] === false ? "Costs were not requested" : `No ${provider.name} store selected` },
     to_link: names.filter((n) => !linkFor(n)),
     assumed_in_pantry: names.filter((n) => inPantry.has(known.key(n))),
   };
