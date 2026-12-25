@@ -52,6 +52,7 @@ jobs:
         working-directory: frontend
         env:
           VITE_WORKER_URL: https://grocery-store-staging.grocery-store.workers.dev
+          VITE_APP_ENV: staging
 
       - name: Deploy Pages to staging
         run: npx wrangler pages deploy frontend/dist --project-name=grocery-store-frontend-staging --branch=main
