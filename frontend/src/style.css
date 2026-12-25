@@ -24,6 +24,8 @@ button {
   height: 52px;
 }
 
+.app-header h1, .tab-bar button, .sign-out-btn { white-space: nowrap; }
+
 .app-header h1 {
   font-size: 1rem;
   font-weight: 600;
@@ -66,6 +68,47 @@ button {
   padding: 1.5rem;
   max-width: 1100px;
   margin: 0 auto;
+}
+
+.app-menu { display: contents; }
+.current-tab, .menu-toggle, .menu-backdrop { display: none; }
+
+/* The seven tabs need about 1000px, so below that they collapse into a menu. */
+@media (max-width: 1000px) {
+  .app-header { position: relative; gap: 0.75rem; padding: 0 1rem; }
+  .current-tab { display: block; flex: 1; text-align: right; color: #6b7280; }
+  .menu-toggle {
+    display: block;
+    width: 44px;
+    height: 44px;
+    border: 1px solid #e5e7eb;
+    border-radius: 6px;
+    background: #fff;
+    font-size: 1.25rem;
+    color: #111;
+  }
+  .app-menu {
+    display: none;
+    position: absolute;
+    top: 100%;
+    left: 0;
+    right: 0;
+    z-index: 20;
+    max-height: calc(100dvh - 52px);
+    overflow-y: auto;
+    flex-direction: column;
+    padding: 0.5rem;
+    background: #fff;
+    border-bottom: 1px solid #e5e7eb;
+    box-shadow: 0 8px 16px rgba(0,0,0,0.08);
+  }
+  .app-menu.open { display: flex; }
+  .app-menu .tab-bar { flex-direction: column; }
+  .app-menu button { min-height: 44px; font-size: 1rem; text-align: left; padding: 0.5rem 0.9rem; }
+  .app-menu .spacer { display: none; }
+  .app-menu .sign-out-btn { margin-top: 0.5rem; }
+  .menu-backdrop { display: block; position: fixed; inset: 52px 0 0; z-index: 10; background: rgba(0,0,0,0.15); }
+  .app-main { padding: 1rem; }
 }
 
 /* ── Login screen ────────────────────────────────────────────────────────────────────── */

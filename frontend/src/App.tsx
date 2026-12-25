@@ -12,6 +12,16 @@ import { parseUrl, pushUrl, type Tab, type Filter, type UrlState } from "./hooks
 
 const DEV_TOKEN = import.meta.env.VITE_DEV_TOKEN as string | undefined;
 
+const TABS: { id: Tab; label: string }[] = [
+  { id: "pantry", label: "Pantry" },
+  { id: "meals", label: "Meal Plan" },
+  { id: "grocery", label: "Grocery List" },
+  { id: "history", label: "History" },
+  { id: "nutrition", label: "Nutrition" },
+  { id: "targets", label: "Targets" },
+  { id: "integrations", label: "Integrations" },
+];
+
 export function App() {
   const [authed, setAuthed] = useState<boolean | null>(null); // null = loading
   const [callbackError, setCallbackError] = useState<string | null>(null);
@@ -23,6 +33,16 @@ export function App() {
   const [initialFrom, setInitialFrom] = useState<string | undefined>(() => parseUrl().from);
   const [initialTo, setInitialTo] = useState<string | undefined>(() => parseUrl().to);
   const [viewKey, setViewKey] = useState(0);
+  const [menuOpen, setMenuOpen] = useState(false); // only used on narrow screens
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setMenuOpen(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [menuOpen]);
 
   useEffect(() => {
     // Dev token bypasses OAuth entirely — no GitHub login required
@@ -60,6 +80,7 @@ export function App() {
       setInitialFrom(s.from);
       setInitialTo(s.to);
       setViewKey(k => k + 1);
+      setMenuOpen(false);
     }
     window.addEventListener("popstate", onPop);
     return () => window.removeEventListener("popstate", onPop);
@@ -67,6 +88,7 @@ export function App() {
 
   function switchTab(t: Tab) {
     setTab(t);
+    setMenuOpen(false);
     pushUrl({
       tab: t,
       filter: t === "pantry" ? initialFilter : "all",
@@ -107,44 +129,45 @@ export function App() {
     <>
       <header class="app-header">
         <h1>Grocery Store</h1>
-        <nav class="tab-bar">
-          <button class={tab === "pantry" ? "active" : ""} onClick={() => switchTab("pantry")}>
-            Pantry
-          </button>
-          <button class={tab === "meals" ? "active" : ""} onClick={() => switchTab("meals")}>
-            Meal Plan
-          </button>
-          <button class={tab === "grocery" ? "active" : ""} onClick={() => switchTab("grocery")}>
-            Grocery List
-          </button>
-          <button class={tab === "history" ? "active" : ""} onClick={() => switchTab("history")}>
-            History
-          </button>
-          <button class={tab === "nutrition" ? "active" : ""} onClick={() => switchTab("nutrition")}>
-            Nutrition
-          </button>
-          <button class={tab === "targets" ? "active" : ""} onClick={() => switchTab("targets")}>
-            Targets
-          </button>
-          <button
-            class={tab === "integrations" ? "active" : ""}
-            onClick={() => switchTab("integrations")}
-          >
-            Integrations
-          </button>
-        </nav>
-        <div class="spacer" />
-        {!DEV_TOKEN && (
-          <button
-            class="sign-out-btn"
-            onClick={() => {
-              clearTokens();
-              setAuthed(false);
-            }}
-          >
-            Sign out
-          </button>
-        )}
+        <span class="current-tab">{TABS.find(t => t.id === tab)?.label}</span>
+        <button
+          type="button"
+          class="menu-toggle"
+          aria-label="Menu"
+          aria-expanded={menuOpen}
+          aria-controls="app-menu"
+          onClick={() => setMenuOpen(o => !o)}
+        >
+          {menuOpen ? "✕" : "☰"}
+        </button>
+        <div id="app-menu" class={`app-menu${menuOpen ? " open" : ""}`}>
+          <nav class="tab-bar">
+            {TABS.map(t => (
+              <button
+                key={t.id}
+                class={tab === t.id ? "active" : ""}
+                aria-current={tab === t.id ? "page" : undefined}
+                onClick={() => switchTab(t.id)}
+              >
+                {t.label}
+              </button>
+            ))}
+          </nav>
+          <div class="spacer" />
+          {!DEV_TOKEN && (
+            <button
+              class="sign-out-btn"
+              onClick={() => {
+                setMenuOpen(false);
+                clearTokens();
+                setAuthed(false);
+              }}
+            >
+              Sign out
+            </button>
+          )}
+        </div>
+        {menuOpen && <div class="menu-backdrop" onClick={() => setMenuOpen(false)} />}
       </header>
       <main class="app-main">
         {tab === "pantry" && (
