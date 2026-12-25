@@ -9,6 +9,10 @@ import {
   logMealToFoodLog,
   MEAL_SLOTS,
   type MealSlot,
+  getMealPlan,
+  evaluatePlan,
+  type PlanEvaluation,
+  type TargetStatus,
   listIngredients,
   type FoodLogEntryData,
   type IngredientMacrosData,
@@ -19,6 +23,18 @@ import { findProfile, loggableNames, namesFrom, prefill, previewEntry, type Know
 import { unitOptions } from "../../../types/units.ts";
 
 const MEAL_CATEGORIES = ["breakfast", "lunch", "dinner", "snack"];
+
+const NUTRIENTS: { key: keyof NutritionTotals; label: string; unit: string; short: string }[] = [
+  { key: "calories", label: "Calories", unit: "", short: " cal" },
+  { key: "protein_g", label: "Protein", unit: "g", short: "g P" },
+  { key: "carbs_g", label: "Carbs", unit: "g", short: "g C" },
+  { key: "fat_g", label: "Fat", unit: "g", short: "g F" },
+  { key: "fiber_g", label: "Fiber", unit: "g", short: "g fiber" },
+  { key: "saturated_fat_g", label: "Sat fat", unit: "g", short: "g sat fat" },
+  { key: "sodium_mg", label: "Sodium", unit: "mg", short: "mg Na" },
+];
+
+const STATUS_MARK: Record<TargetStatus, string> = { below: "▼", within: "✓", above: "▲", unknown: "?" };
 
 function round1(n: number): number {
   return Math.round(n * 10) / 10;
@@ -113,6 +129,11 @@ export function Nutrition({ onAuthError }: Props) {
   const [manualCalories, setManualCalories] = useState(false);
   const [adding, setAdding] = useState(false);
 
+  // ── Meal plan for the day ────────────────────────────────────────────────
+  const [plan, setPlan] = useState<PlanEvaluation | null>(null); // null = nothing planned
+  const [planLoading, setPlanLoading] = useState(true);
+  const [planError, setPlanError] = useState<string | null>(null);
+
   // ── Re-log a planned meal ────────────────────────────────────────────────
   const [mealSourceDate, setMealSourceDate] = useState(() => localDateStr(new Date()));
   const [mealLogCategory, setMealLogCategory] = useState("");
@@ -158,6 +179,28 @@ export function Nutrition({ onAuthError }: Props) {
   }, [onAuthError]);
 
   useEffect(() => { void loadDay(); }, [loadDay]);
+  // Reloads on returning from the macros library, which changes planned values.
+  useEffect(() => {
+    if (mode !== "log") return;
+    let stale = false; // the date can change before this finishes
+    setPlan(null);
+    setPlanError(null);
+    setPlanLoading(true);
+    void (async () => {
+      try {
+        const meals = await getMealPlan(date, date);
+        // Evaluating an empty day is an error, so only ask when something is planned.
+        const next = meals.length > 0 ? await evaluatePlan(date, date, { costs: false }) : null;
+        if (!stale) setPlan(next);
+      } catch (err) {
+        onAuthError(err);
+        if (!stale) setPlanError(err instanceof Error ? err.message : "Failed to load the meal plan");
+      } finally {
+        if (!stale) setPlanLoading(false);
+      }
+    })();
+    return () => { stale = true; };
+  }, [date, mode, onAuthError]);
   useEffect(() => { void loadMacros(); }, [loadMacros]);
   // Other names only widen the suggestions, so the form still works if this fails.
   useEffect(() => {
@@ -319,7 +362,31 @@ export function Nutrition({ onAuthError }: Props) {
 
   // A "≥" marks a total that some entry had no value for.
   const atLeast = (field: keyof NutritionTotals) => (incomplete[field] ? "≥" : "");
-  const incompleteNames = [...new Set(Object.values(incomplete).flat())];
+  const planDay = plan?.days[0];
+  const plannedMeals = plan ? [...plan.meals].sort((a, b) => MEAL_SLOTS.indexOf(a.slot) - MEAL_SLOTS.indexOf(b.slot)) : [];
+  const incompleteNames = [
+    ...new Set([...Object.values(incomplete).flat(), ...plannedMeals.flatMap(m => m.not_counted)]),
+  ];
+  const hasLowerBound = incompleteNames.length > 0 || !!planDay?.incomplete.length;
+
+  const stat = ({ key, label, unit }: (typeof NUTRIENTS)[number], small: boolean) => {
+    const status = planDay?.against_targets[key];
+    return (
+      <div key={key} class={`nutrition-total-stat${small ? " nutrition-total-stat--small" : ""}`}>
+        <span class="nutrition-total-value">{atLeast(key)}{round1(totals[key])}{unit}</span>
+        <span class="nutrition-total-label">{label}</span>
+        {planDay && (
+          <span
+            class={`nutrition-total-plan${status ? ` target--${status}` : ""}`}
+            title={status ? `Plan is ${status} target` : undefined}
+          >
+            Plan {planDay.incomplete.includes(key) ? "≥" : ""}{round1(planDay.per_person[key])}{unit}
+            {status && <span class="target-mark" aria-label={`${status} target`}>{STATUS_MARK[status]}</span>}
+          </span>
+        )}
+      </div>
+    );
+  };
 
   const grouped = entries.reduce<Record<string, FoodLogEntryData[]>>((acc, e) => {
     (acc[e.meal_category] ??= []).push(e);
@@ -357,43 +424,56 @@ export function Nutrition({ onAuthError }: Props) {
           </div>
 
           <div class="nutrition-totals-bar">
-            <div class="nutrition-total-stat">
-              <span class="nutrition-total-value">{atLeast("calories")}{round1(totals.calories)}</span>
-              <span class="nutrition-total-label">Calories</span>
-            </div>
-            <div class="nutrition-total-stat">
-              <span class="nutrition-total-value">{atLeast("protein_g")}{round1(totals.protein_g)}g</span>
-              <span class="nutrition-total-label">Protein</span>
-            </div>
-            <div class="nutrition-total-stat">
-              <span class="nutrition-total-value">{atLeast("carbs_g")}{round1(totals.carbs_g)}g</span>
-              <span class="nutrition-total-label">Carbs</span>
-            </div>
-            <div class="nutrition-total-stat">
-              <span class="nutrition-total-value">{atLeast("fat_g")}{round1(totals.fat_g)}g</span>
-              <span class="nutrition-total-label">Fat</span>
-            </div>
+            {NUTRIENTS.slice(0, 4).map(n => stat(n, false))}
           </div>
           <div class="nutrition-totals-bar nutrition-totals-bar--secondary">
-            <div class="nutrition-total-stat nutrition-total-stat--small">
-              <span class="nutrition-total-value">{atLeast("fiber_g")}{round1(totals.fiber_g)}g</span>
-              <span class="nutrition-total-label">Fiber</span>
-            </div>
-            <div class="nutrition-total-stat nutrition-total-stat--small">
-              <span class="nutrition-total-value">{atLeast("saturated_fat_g")}{round1(totals.saturated_fat_g)}g</span>
-              <span class="nutrition-total-label">Sat fat</span>
-            </div>
-            <div class="nutrition-total-stat nutrition-total-stat--small">
-              <span class="nutrition-total-value">{atLeast("sodium_mg")}{round1(totals.sodium_mg)}mg</span>
-              <span class="nutrition-total-label">Sodium</span>
-            </div>
+            {NUTRIENTS.slice(4).map(n => stat(n, true))}
           </div>
 
-          {incompleteNames.length > 0 && (
+          {planDay && (
             <p class="nutrition-form-hint">
-              ≥ means at least this much: some values are unknown for {incompleteNames.join(", ")}.
+              Large figures are what you've logged. Plan is one serving of each planned meal
+              {Object.keys(planDay.against_targets).length > 0 ? ", compared with your daily targets" : ""}.
             </p>
           )}
+
+          {hasLowerBound && (
+            <p class="nutrition-form-hint">
+              ≥ means at least this much: some values are unknown
+              {incompleteNames.length > 0 ? ` for ${incompleteNames.join(", ")}` : ""}.
+            </p>
+          )}
+
+          <div class="nutrition-group nutrition-plan">
+            <h3 class="nutrition-group-title">Meal plan</h3>
+            {planLoading && <p class="loading">Loading…</p>}
+            {planError && <p class="inline-error">{planError}</p>}
+            {!planLoading && !planError && plannedMeals.length === 0 && (
+              <p class="nutrition-empty">Nothing planned for {date}.</p>
+            )}
+            {plannedMeals.length > 0 && (
+              <ul class="nutrition-entry-list">
+                {plannedMeals.map(meal => (
+                  <li key={meal.slot} class="nutrition-entry">
+                    <div class="nutrition-entry-info">
+                      <span class="nutrition-entry-name">{meal.name}</span>
+                      <span class="nutrition-entry-meta">{meal.slot}</span>
+                      {meal.not_counted.length > 0 && (
+                        <span class="nutrition-entry-gap">Not counted: {meal.not_counted.join(", ")}</span>
+                      )}
+                    </div>
+                    <div class="nutrition-entry-macros">
+                      {NUTRIENTS.map(n => (
+                        <span key={n.key}>
+                          {meal.incomplete.includes(n.key) ? "≥" : ""}{round1(meal.per_person[n.key])}{n.short}
+                        </span>
+                      ))}
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
 
           {error && <p class="inline-error">{error}</p>}
 

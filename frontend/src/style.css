@@ -1115,6 +1115,24 @@ button {
   color: #9ca3af;
 }
 
+.nutrition-total-plan {
+  margin-top: 0.3rem;
+  padding: 0.05rem 0.4rem;
+  border-radius: 4px;
+  font-size: 0.8rem;
+}
+
+@media (max-width: 600px) {
+  .nutrition-totals-bar { flex-wrap: wrap; }
+  .nutrition-total-stat { flex: 1 1 40%; }
+  .nutrition-total-stat--small { flex-basis: 25%; }
+  .nutrition-entry { flex-wrap: wrap; }
+  .nutrition-entry-info { flex-basis: 60%; }
+  .nutrition-entry-macros { order: 1; flex-basis: 100%; }
+}
+
+.nutrition-view .nutrition-plan { margin-top: 1rem; }
+
 .nutrition-totals-bar--secondary {
   margin-bottom: 1.25rem;
 }

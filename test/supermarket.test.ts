@@ -456,6 +456,15 @@ describe("supermarket tools", () => {
     expect(await data("meal_plan_get", { date: "2031-03-01" })).toEqual([]);
   });
 
+  it("leaves out costs when they aren't wanted", async () => {
+    const result = await data<{ days: unknown[]; shopping: Record<string, unknown> }>("meal_plan_evaluate", {
+      costs: false,
+      meals: [{ date: "2031-03-03", name: "Bowls", ingredients: [{ name: "plan yoghurt", quantity: 100, unit: "g" }] }],
+    });
+    expect(result.days).toHaveLength(1);
+    expect(result.shopping).toEqual({ unavailable: "Costs were not requested" });
+  });
+
   it("rejects targets it can't use", async () => {
     expect((await call("plan_targets_set", { per_day: { sugar: { max: 1 } } })).isError).toBe(true);
     expect((await call("plan_targets_set", { per_day: { calories: { min: 2, max: 1 } } })).isError).toBe(true);
