@@ -21,6 +21,7 @@ import { buildGroceryList } from "./grocery.ts";
 import { SLOT_ERROR, parseIngredients, parseSlot, unitError } from "./meals.ts";
 import { TARGETS_KEY, loadTargets } from "./targets.ts";
 import { isIsoDate } from "../../../types/dates.ts";
+import { judge } from "../../../types/targets.ts";
 import { MEAL_SLOTS } from "../../../types/shared.ts";
 import { computeMealNutrition, zeroTotals } from "./nutrition.ts";
 import { savedStore } from "./supermarket.ts";
@@ -200,13 +201,6 @@ async function mealNutrition(db: D1Database, householdId: string, meal: PlanMeal
   const perServing = zeroTotals();
   for (const f of FIELDS) perServing[f] = totals[f] / meal.servings;
   return { perServing, incomplete, missing };
-}
-
-// "unknown" when the missing values could change the answer.
-function judge(value: number, { min, max }: NutrientRange, complete: boolean): "below" | "within" | "above" | "unknown" {
-  if (max !== undefined && value > max) return "above";
-  if (complete) return min !== undefined && value < min ? "below" : "within";
-  return max === undefined && min !== undefined && value >= min ? "within" : "unknown";
 }
 
 const rounded = (totals: NutritionTotals) =>
