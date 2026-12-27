@@ -18,11 +18,18 @@ binding = "MEAL_EMBEDDINGS"
 index_name = "meal-embeddings"
 remote = true
 
+# Hourly purge of expired Strava imports (inherited by staging).
+[triggers]
+crons = ["17 * * * *"]
+
 [vars]
 ENABLE_OAUTH = "true"
 ALLOWED_ORIGIN = "https://grocery-store-frontend.pages.dev"
 DEFAULT_OAUTH_PROVIDER = "github"
 PRICE_BATCH_LOOKUP = "true"
+# Days imported Strava data is kept; "0" keeps it for good.
+# Strava's API policy allows at most 7.
+STRAVA_DATA_RETENTION_DAYS = "7"
 
 # Secrets (never put values here — set via: wrangler secret put <NAME>)
 # DEV_TOKEN
@@ -32,6 +39,9 @@ PRICE_BATCH_LOOKUP = "true"
 # GOOGLE_CLIENT_ID
 # GOOGLE_CLIENT_SECRET
 # JWT_SECRET
+# INTEGRATION_SECRET
+# STRAVA_CLIENT_ID
+# STRAVA_CLIENT_SECRET
 
 # ── Staging environment ───────────────────────────────────────────────────
 # Worker URL: https://grocery-store-staging.grocery-store.workers.dev
@@ -58,6 +68,9 @@ ALLOWED_ORIGIN = "https://grocery-store-frontend-staging.pages.dev"
 ALLOW_ORIGIN_SUBDOMAINS = "true"
 DEFAULT_OAUTH_PROVIDER = "github"
 PRICE_BATCH_LOOKUP = "true"
+# Days imported Strava data is kept; "0" keeps it for good.
+# Strava's API policy allows at most 7.
+STRAVA_DATA_RETENTION_DAYS = "7"
 
 # Secrets for staging (set via: wrangler secret put <NAME> --env staging)
 # GITHUB_CLIENT_ID
@@ -65,5 +78,8 @@ PRICE_BATCH_LOOKUP = "true"
 # GOOGLE_CLIENT_ID
 # GOOGLE_CLIENT_SECRET
 # JWT_SECRET
+# INTEGRATION_SECRET
+# STRAVA_CLIENT_ID
+# STRAVA_CLIENT_SECRET
 # DEV_TOKEN
 # DEV_USER_ID

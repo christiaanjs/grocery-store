@@ -62,6 +62,8 @@ export interface PlanTargets {
   // Per person per day.
   per_day: Partial<Record<keyof NutritionTotals, NutrientRange>>;
   budget_per_week?: number;
+  // Per person per day before activity; activity calories are added on top.
+  base_calories?: NutrientRange;
   // People a meal feeds unless the meal says otherwise.
   servings?: number;
 }
@@ -203,4 +205,31 @@ export interface IngredientDetail {
   // The linked supermarket product; price fields are absent when it couldn't be priced.
   product: (Partial<SupermarketProduct> & { product_id: string; label: string; url: string; store?: string; has_nutrition?: boolean }) | null;
   price_note?: string;
+}
+
+export interface ActivityEntry {
+  id: string;
+  date: string;
+  source: "manual" | "strava";
+  name: string;
+  calories: number;
+}
+
+export interface ActivitySettings {
+  // Share of activity calories eaten back, 0 to 1.
+  calorie_share: number;
+  // Compare against base calories plus activity instead of the fixed target.
+  use_base_target: boolean;
+}
+
+export const DEFAULT_ACTIVITY_SETTINGS: ActivitySettings = { calorie_share: 0.5, use_base_target: false };
+
+export interface ActivityDay extends ActivitySettings {
+  date: string;
+  entries: ActivityEntry[];
+  activity_calories: number;
+  eaten_back: number;
+  // Both absent until a base target is set.
+  base_calories?: NutrientRange;
+  calorie_target?: NutrientRange;
 }

@@ -10,6 +10,7 @@ import {
   type TargetStatus,
 } from "../api.ts";
 import { localDateStr } from "../hooks/useUrlState.ts";
+import { ActivityImport } from "./ActivityImport.tsx";
 
 const NUTRIENTS: { key: keyof NutritionTotals; label: string; unit: string }[] = [
   { key: "calories", label: "Calories", unit: "kcal" },
@@ -27,6 +28,7 @@ interface Form {
   ranges: Record<string, { min: string; max: string }>;
   budget: string;
   servings: string;
+  base: { min: string; max: string };
 }
 
 const text = (n: number | undefined) => (n === undefined ? "" : String(n));
@@ -39,6 +41,7 @@ function toForm(targets: PlanTargets): Form {
     ),
     budget: text(targets.budget_per_week),
     servings: text(targets.servings),
+    base: { min: text(targets.base_calories?.min), max: text(targets.base_calories?.max) },
   };
 }
 
@@ -102,8 +105,10 @@ export function Targets({ onAuthError }: Props) {
           return [key, range.min === undefined && range.max === undefined ? null : range];
         }),
       );
+      const base: NutrientRange = { min: number(form.base.min), max: number(form.base.max) };
       const targets = await setPlanTargets({
         per_day,
+        base_calories: base.min === undefined && base.max === undefined ? null : base,
         budget_per_week: number(form.budget) ?? null,
         servings: number(form.servings) ?? null,
       });
@@ -219,7 +224,26 @@ export function Targets({ onAuthError }: Props) {
                   ))}
                 </>
               ))}
+              <span>Base calories <small>kcal, before activity</small></span>
+              {(["min", "max"] as const).map((bound) => (
+                <input
+                  key={`base-${bound}`}
+                  type="number"
+                  min="0"
+                  step="any"
+                  aria-label={`Base calories ${bound}`}
+                  value={form.base[bound]}
+                  onInput={(e) => {
+                    setSaved(false);
+                    const value = (e.target as HTMLInputElement).value;
+                    setForm((f) => f && { ...f, base: { ...f.base, [bound]: value } });
+                  }}
+                />
+              ))}
             </div>
+            <p class="grocery-price-note">
+              Base calories are optional. The Nutrition tab can use them, plus some of your activity, in place of Calories.
+            </p>
             <div class="targets-household">
               <label>
                 Weekly grocery budget ($)
@@ -247,6 +271,8 @@ export function Targets({ onAuthError }: Props) {
           </form>
         )}
       </section>
+
+      <ActivityImport onAuthError={onAuthError} />
 
       <section class="targets-card">
         <h2>Check the plan</h2>

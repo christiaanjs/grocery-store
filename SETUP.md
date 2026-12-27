@@ -135,6 +135,30 @@ Claude.ai uses Dynamic Client Registration (DCR) — no manual client ID/secret 
 
 ---
 
+## Strava (optional)
+
+Each deployment uses its own Strava API app; each user then connects their own account under **Integrations**.
+
+1. Create an app at [strava.com/settings/api](https://www.strava.com/settings/api). Set **Authorization Callback Domain** to the Worker's host, e.g. `<your-worker>.workers.dev` (no scheme or path). One Strava app has one domain, so staging needs its own app or a shared parent domain.
+2. Set the secrets (add `--env staging` for staging):
+
+   ```bash
+   wrangler secret put STRAVA_CLIENT_ID
+   wrangler secret put STRAVA_CLIENT_SECRET
+   wrangler secret put INTEGRATION_SECRET   # encrypts stored tokens; openssl rand -hex 32
+   ```
+
+   Keep an existing `INTEGRATION_SECRET`: changing it makes stored tokens unreadable.
+3. `STRAVA_DATA_RETENTION_DAYS` in `wrangler.toml` sets how long imported activities are kept (default 7, `"0"` for good). Expired ones are hidden at once and deleted by an hourly cron.
+
+Strava's [API policy](https://www.strava.com/legal/api_policy) allows keeping data for at most 7 days, and forbids passing it to AI applications or exposing it through third-party MCP servers. This app exposes imported activities through its MCP tools, and a longer retention also goes past the limit; Strava can revoke the API app's access for either.
+
+A new Strava app can connect one athlete. It can be raised to 10 from the same settings page; more needs Strava's review.
+
+For local development, register the callback domain `localhost` and put the three values in `.dev.vars`.
+
+---
+
 ## Staging deployment
 
 ### First-time setup

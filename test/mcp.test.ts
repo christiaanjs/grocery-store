@@ -136,6 +136,10 @@ describe("tools/list", () => {
       "ingredient_get",
       "ingredient_merge",
       "ingredient_unmerge",
+      "activity_get",
+      "activity_log",
+      "activity_delete",
+      "activity_settings_set",
     ]);
   });
 

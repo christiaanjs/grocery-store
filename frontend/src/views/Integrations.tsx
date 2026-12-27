@@ -8,6 +8,7 @@ import {
   type IntegrationStatus,
 } from "../api.ts";
 import { SupermarketStoreCard } from "./SupermarketStore.tsx";
+import { StravaCard } from "./StravaCard.tsx";
 
 interface CallbackResult {
   type: "success" | "error";
@@ -381,6 +382,7 @@ export function Integrations({ onAuthError }: { onAuthError: (err: unknown) => v
         </div>
       )}
 
+      <StravaCard onAuthError={onAuthError} />
       <SupermarketStoreCard onAuthError={onAuthError} />
     </div>
   );

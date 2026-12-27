@@ -58,6 +58,10 @@ export const PLAN_TOOLS: ToolDefinition[] = [
           description: "e.g. {\"calories\": {\"min\": 1800, \"max\": 2200}, \"protein_g\": {\"min\": 100}}",
           properties: Object.fromEntries(FIELDS.map((f) => [f, RANGE_SCHEMA])),
         },
+        base_calories: {
+          ...RANGE_SCHEMA,
+          description: "Calories per person per day before activity; see activity_get.",
+        },
         budget_per_week: { type: ["number", "null"], description: "Household grocery budget in dollars." },
         servings: { type: ["number", "null"], description: "People a meal feeds unless the meal says otherwise." },
       },
@@ -115,6 +119,19 @@ const cents = (n: number) => Math.round(n * 100) / 100;
 const positive = (value: unknown): number | undefined =>
   typeof value === "number" && Number.isFinite(value) && value > 0 ? value : undefined;
 
+function parseRange(value: unknown, label: string): NutrientRange | string {
+  const { min, max } = (value ?? {}) as Record<string, unknown>;
+  const range: NutrientRange = {
+    ...(typeof min === "number" ? { min } : {}),
+    ...(typeof max === "number" ? { max } : {}),
+  };
+  if (range.min === undefined && range.max === undefined) return `${label} needs a min or a max`;
+  if (range.min !== undefined && range.max !== undefined && range.min > range.max) {
+    return `${label}: min is greater than max`;
+  }
+  return range;
+}
+
 async function setTargets(args: Record<string, unknown>, db: D1Database, householdId: string): Promise<ToolResult> {
   const targets = await loadTargets(db, householdId);
   const perDay = args["per_day"];
@@ -126,17 +143,16 @@ async function setTargets(args: Record<string, unknown>, db: D1Database, househo
         delete targets.per_day[field];
         continue;
       }
-      const { min, max } = (value ?? {}) as Record<string, unknown>;
-      const range: NutrientRange = {
-        ...(typeof min === "number" ? { min } : {}),
-        ...(typeof max === "number" ? { max } : {}),
-      };
-      if (range.min === undefined && range.max === undefined) return fail(`${key} needs a min or a max`);
-      if (range.min !== undefined && range.max !== undefined && range.min > range.max) {
-        return fail(`${key}: min is greater than max`);
-      }
+      const range = parseRange(value, key);
+      if (typeof range === "string") return fail(range);
       targets.per_day[field] = range;
     }
+  }
+  if (args["base_calories"] === null) delete targets.base_calories;
+  else if (args["base_calories"] !== undefined) {
+    const range = parseRange(args["base_calories"], "base_calories");
+    if (typeof range === "string") return fail(range);
+    targets.base_calories = range;
   }
   if (args["budget_per_week"] === null) delete targets.budget_per_week;
   else if (positive(args["budget_per_week"])) targets.budget_per_week = positive(args["budget_per_week"]);

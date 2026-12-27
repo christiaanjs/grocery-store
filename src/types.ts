@@ -43,6 +43,11 @@ export interface Env {
   GOOGLE_CLIENT_SECRET: string;
   JWT_SECRET: string;
   INTEGRATION_SECRET: string;
+  // The deployment's Strava API app; the integration is off without it.
+  STRAVA_CLIENT_ID?: string;
+  STRAVA_CLIENT_SECRET?: string;
+  // Days imported Strava data is kept; "0" keeps it for good. Defaults to 7.
+  STRAVA_DATA_RETENTION_DAYS?: string;
   ALLOWED_ORIGIN: string;
   ALLOW_ORIGIN_SUBDOMAINS: string;
   DEFAULT_OAUTH_PROVIDER?: string;
