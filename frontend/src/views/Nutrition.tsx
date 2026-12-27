@@ -16,6 +16,8 @@ import {
   listIngredients,
   getActivityDay,
   getPlanTargets,
+  getStravaStatus,
+  type StravaStatus,
   type ActivityDay,
   type PlanTargets,
   type FoodLogEntryData,
@@ -140,6 +142,7 @@ export function Nutrition({ onAuthError }: Props) {
   const [activity, setActivity] = useState<ActivityDay | null>(null);
   const [savedTargets, setSavedTargets] = useState<PlanTargets | null>(null);
   const [activityError, setActivityError] = useState<string | null>(null);
+  const [strava, setStrava] = useState<StravaStatus | null>(null);
 
   // ── Meal plan for the day ────────────────────────────────────────────────
   const [plan, setPlan] = useState<PlanEvaluation | null>(null); // null = nothing planned
@@ -194,6 +197,10 @@ export function Nutrition({ onAuthError }: Props) {
     }
   }, [date, onAuthError]);
 
+  // A save can finish after the date has changed; reload whichever day is showing by then.
+  const latestLoadActivity = useRef(loadActivity);
+  latestLoadActivity.current = loadActivity;
+
   const loadMacros = useCallback(async () => {
     setMacrosLoading(true);
     setMacrosError(null);
@@ -209,6 +216,8 @@ export function Nutrition({ onAuthError }: Props) {
 
   useEffect(() => { void loadDay(); }, [loadDay]);
   useEffect(() => { void loadActivity(); }, [loadActivity]);
+  // Without the status there's no import button; everything else still works.
+  useEffect(() => { getStravaStatus().then(setStrava).catch(onAuthError); }, [onAuthError]);
   // Reloads on returning from the macros library, which changes planned values.
   useEffect(() => {
     if (mode !== "log") return;
@@ -477,7 +486,8 @@ export function Nutrition({ onAuthError }: Props) {
               day={dayActivity}
               fixedTarget={savedTargets?.per_day.calories}
               logged={entriesDate === date ? totals.calories : undefined}
-              onChange={loadActivity}
+              strava={strava}
+              onChange={() => latestLoadActivity.current()}
               onAuthError={onAuthError}
             />
           )}

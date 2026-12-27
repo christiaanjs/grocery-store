@@ -10,7 +10,6 @@ import {
   type TargetStatus,
 } from "../api.ts";
 import { localDateStr } from "../hooks/useUrlState.ts";
-import { ActivityImport } from "./ActivityImport.tsx";
 
 const NUTRIENTS: { key: keyof NutritionTotals; label: string; unit: string }[] = [
   { key: "calories", label: "Calories", unit: "kcal" },
@@ -271,8 +270,6 @@ export function Targets({ onAuthError }: Props) {
           </form>
         )}
       </section>
-
-      <ActivityImport onAuthError={onAuthError} />
 
       <section class="targets-card">
         <h2>Check the plan</h2>

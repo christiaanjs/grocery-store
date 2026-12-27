@@ -1,6 +1,15 @@
 // The day's calorie target and the activity that adds to it, on the Nutrition tab.
+// Strava activities are imported here; importing a day again replaces them.
 import { useState } from "preact/hooks";
-import { deleteActivity, logActivity, setActivitySettings, type ActivityDay, type NutrientRange } from "../api.ts";
+import {
+  deleteActivity,
+  importStravaDay,
+  logActivity,
+  setActivitySettings,
+  type ActivityDay,
+  type NutrientRange,
+  type StravaStatus,
+} from "../api.ts";
 
 function describeRange(range: NutrientRange): string {
   const { min, max } = range;
@@ -13,15 +22,18 @@ interface Props {
   // The ordinary calorie target, used while the base target is off.
   fixedTarget: NutrientRange | undefined;
   logged: number | undefined;
+  strava: StravaStatus | null; // null until known
   onChange: () => Promise<void>;
   onAuthError: (err: unknown) => void;
 }
 
-export function ActivityPanel({ day, fixedTarget, logged, onChange, onAuthError }: Props) {
+export function ActivityPanel({ day, fixedTarget, logged, strava, onChange, onAuthError }: Props) {
   const [name, setName] = useState("");
   const [calories, setCalories] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [importing, setImporting] = useState(false);
+  const [message, setMessage] = useState<string | null>(null);
 
   const usingBase = day.use_base_target && day.calorie_target !== undefined;
   const target = usingBase ? day.calorie_target : fixedTarget;
@@ -38,6 +50,17 @@ export function ActivityPanel({ day, fixedTarget, logged, onChange, onAuthError 
     } finally {
       setBusy(false);
     }
+  }
+
+  async function importFromStrava() {
+    setImporting(true);
+    setMessage(null);
+    await run(async () => {
+      const { imported, without_calories } = await importStravaDay(day.date);
+      const skipped = without_calories.length > 0 ? ` No calories for: ${without_calories.join(", ")}.` : "";
+      setMessage(`Imported ${imported} ${imported === 1 ? "activity" : "activities"}.${skipped}`);
+    });
+    setImporting(false);
   }
 
   function add(e: Event) {
@@ -141,6 +164,27 @@ export function ActivityPanel({ day, fixedTarget, logged, onChange, onAuthError 
         />
         <button type="submit" class="btn-secondary" disabled={busy || !calories}>Add activity</button>
       </form>
+
+      {strava?.connected && (
+        <>
+          <button type="button" class="btn-secondary" disabled={busy} onClick={() => void importFromStrava()}>
+            {importing
+              ? "Importing…"
+              : day.entries.some((entry) => entry.source === "strava")
+              ? "Re-import from Strava"
+              : "Import from Strava"}
+          </button>
+          <p class="nutrition-form-hint">
+            Importing replaces this day's Strava activities; ones added by hand stay.
+            {strava.retention_days !== null &&
+              ` Imports are deleted after ${strava.retention_days} day${strava.retention_days === 1 ? "" : "s"}.`}
+          </p>
+        </>
+      )}
+      {strava?.configured && !strava.connected && (
+        <p class="nutrition-form-hint">Connect Strava under Integrations to import activities.</p>
+      )}
+      {message && <p class="nutrition-relog-result">{message}</p>}
       {error && <p class="inline-error">{error}</p>}
     </div>
   );

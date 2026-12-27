@@ -60,7 +60,7 @@ export function StravaCard({ onAuthError }: { onAuthError: (err: unknown) => voi
           <>
             <p class="integration-detail">
               {status.athlete_name ? `Connected as ${status.athlete_name}. ` : ""}
-              Import from the Targets tab. Disconnecting also deletes the imported activities.
+              Import from the Nutrition tab. Disconnecting also deletes the imported activities.
             </p>
             <div class="integration-actions">
               <button
