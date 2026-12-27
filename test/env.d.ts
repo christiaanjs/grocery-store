@@ -14,6 +14,9 @@ declare namespace Cloudflare {
     GOOGLE_CLIENT_SECRET: string;
     INTEGRATION_SECRET: string;
     PRICE_BATCH_LOOKUP?: string;
+    STRAVA_CLIENT_ID?: string;
+    STRAVA_CLIENT_SECRET?: string;
+    STRAVA_DATA_RETENTION_DAYS?: string;
     TEST_MIGRATIONS: import("cloudflare:test").D1Migration[];
   }
 }

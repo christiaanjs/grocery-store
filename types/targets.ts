@@ -6,3 +6,12 @@ export function judge(value: number, { min, max }: NutrientRange, complete: bool
   if (complete) return min !== undefined && value < min ? "below" : "within";
   return max === undefined && min !== undefined && value >= min ? "within" : "unknown";
 }
+
+// The base calorie range with the eaten-back share of a day's activity added.
+export function activityAdjusted({ min, max }: NutrientRange, activityCalories: number, share: number): NutrientRange {
+  const extra = Math.round(activityCalories * share);
+  return {
+    ...(min === undefined ? {} : { min: min + extra }),
+    ...(max === undefined ? {} : { max: max + extra }),
+  };
+}

@@ -14,6 +14,12 @@ import {
   type PlanEvaluation,
   type TargetStatus,
   listIngredients,
+  getActivityDay,
+  getPlanTargets,
+  getStravaStatus,
+  type StravaStatus,
+  type ActivityDay,
+  type PlanTargets,
   type FoodLogEntryData,
   type IngredientMacrosData,
   type NutritionTotals,
@@ -21,6 +27,7 @@ import {
 import { localDateStr } from "../hooks/useUrlState.ts";
 import { findProfile, loggableNames, namesFrom, prefill, previewEntry, type KnownIngredient } from "../logging.ts";
 import { forecastDay } from "../forecast.ts";
+import { ActivityPanel } from "./ActivityPanel.tsx";
 import { unitOptions } from "../../../types/units.ts";
 
 const MEAL_CATEGORIES = ["breakfast", "lunch", "dinner", "snack"];
@@ -131,6 +138,12 @@ export function Nutrition({ onAuthError }: Props) {
   const [manualCalories, setManualCalories] = useState(false);
   const [adding, setAdding] = useState(false);
 
+  // ── Activity and the calorie target ──────────────────────────────────────
+  const [activity, setActivity] = useState<ActivityDay | null>(null);
+  const [savedTargets, setSavedTargets] = useState<PlanTargets | null>(null);
+  const [activityError, setActivityError] = useState<string | null>(null);
+  const [strava, setStrava] = useState<StravaStatus | null>(null);
+
   // ── Meal plan for the day ────────────────────────────────────────────────
   const [plan, setPlan] = useState<PlanEvaluation | null>(null); // null = nothing planned
   const [planLoading, setPlanLoading] = useState(true);
@@ -168,6 +181,26 @@ export function Nutrition({ onAuthError }: Props) {
     }
   }, [date, onAuthError]);
 
+  // Only the newest request wins: the date can change while one is in flight.
+  const activityRequest = useRef(0);
+  const loadActivity = useCallback(async () => {
+    const request = ++activityRequest.current;
+    setActivityError(null);
+    try {
+      const [day, targets] = await Promise.all([getActivityDay(date), getPlanTargets()]);
+      if (request !== activityRequest.current) return;
+      setActivity(day);
+      setSavedTargets(targets);
+    } catch (err) {
+      onAuthError(err);
+      setActivityError(err instanceof Error ? err.message : "Failed to load activity");
+    }
+  }, [date, onAuthError]);
+
+  // A save can finish after the date has changed; reload whichever day is showing by then.
+  const latestLoadActivity = useRef(loadActivity);
+  latestLoadActivity.current = loadActivity;
+
   const loadMacros = useCallback(async () => {
     setMacrosLoading(true);
     setMacrosError(null);
@@ -182,6 +215,9 @@ export function Nutrition({ onAuthError }: Props) {
   }, [onAuthError]);
 
   useEffect(() => { void loadDay(); }, [loadDay]);
+  useEffect(() => { void loadActivity(); }, [loadActivity]);
+  // Without the status there's no import button; everything else still works.
+  useEffect(() => { getStravaStatus().then(setStrava).catch(onAuthError); }, [onAuthError]);
   // Reloads on returning from the macros library, which changes planned values.
   useEffect(() => {
     if (mode !== "log") return;
@@ -366,10 +402,17 @@ export function Nutrition({ onAuthError }: Props) {
   // A "≥" marks a total that some entry had no value for.
   const atLeast = (field: keyof NutritionTotals) => (incomplete[field] ? "≥" : "");
   const plannedMeals = plan ? [...plan.meals].sort((a, b) => MEAL_SLOTS.indexOf(a.slot) - MEAL_SLOTS.indexOf(b.slot)) : [];
+  // With the base target switched on, it replaces the fixed calorie range.
+  const dayActivity = activity?.date === date ? activity : null;
+  const activityTarget = dayActivity?.use_base_target ? dayActivity.calorie_target : undefined;
   // Both halves load separately, so wait until they describe the same day.
   const forecast =
     plan && entriesDate === date && !loading
-      ? forecastDay({ entries, totals, incomplete }, plannedMeals, plan.targets.per_day)
+      ? forecastDay(
+          { entries, totals, incomplete },
+          plannedMeals,
+          activityTarget ? { ...plan.targets.per_day, calories: activityTarget } : plan.targets.per_day,
+        )
       : null;
   const incompleteNames = [
     ...new Set([...Object.values(incomplete).flat(), ...plannedMeals.flatMap(m => m.not_counted)]),
@@ -436,6 +479,18 @@ export function Nutrition({ onAuthError }: Props) {
           <div class="nutrition-totals-bar nutrition-totals-bar--secondary">
             {NUTRIENTS.slice(4).map(n => stat(n, true))}
           </div>
+
+          {activityError && <p class="inline-error">{activityError}</p>}
+          {dayActivity && (
+            <ActivityPanel
+              day={dayActivity}
+              fixedTarget={savedTargets?.per_day.calories}
+              logged={entriesDate === date ? totals.calories : undefined}
+              strava={strava}
+              onChange={() => latestLoadActivity.current()}
+              onAuthError={onAuthError}
+            />
+          )}
 
           {forecast && (
             <p class="nutrition-form-hint">

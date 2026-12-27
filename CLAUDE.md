@@ -259,6 +259,14 @@ Tools: `ingredient_list` (with possible duplicates), `ingredient_get`, `ingredie
 
 `plan_targets_set` saves per-person daily nutrient ranges, a weekly budget and default servings (preference `nutrition_targets`). `meal_plan_evaluate` scores a draft (`meals`, unsaved) or the saved plan against them (`src/mcp/tools/plan.ts`). The web app's Targets tab edits the targets and evaluates the saved plan. The Nutrition tab's daily log shows a forecast for the day beside what was logged (`frontend/src/forecast.ts`): the logged entries plus each planned meal not yet logged (`costs: false` skips pricing). A meal counts as logged when an entry has its slot as category, or its name under a category that isn't a slot. A target is `unknown` when missing values could change the answer, and so is the budget when something is unpriced.
 
+### Activity and calorie targets
+
+`base_calories` (in the household's targets) is an optional calorie range before activity. Activity calories are per user (`activity_entries`), entered by hand or imported from Strava, and `activity_settings` holds the share eaten back (default 0.5) and whether to use it. The day's range is base + share × activity (`activityAdjusted` in `types/targets.ts`). Only the Nutrition tab and `activity_get` use it; `meal_plan_evaluate` keeps the fixed targets.
+
+Tools: `activity_get`, `activity_log`, `activity_delete`, `activity_settings_set`.
+
+Strava (`src/strava/`, routes in `src/routes/strava.ts`) needs `STRAVA_CLIENT_ID`, `STRAVA_CLIENT_SECRET` and `INTEGRATION_SECRET`. The callback hands the code to the web app, which completes the link while signed in. Importing a day replaces that day's Strava entries; calories come only from the single-activity endpoint, so it's one request per activity. Imports expire after `STRAVA_DATA_RETENTION_DAYS` (default 7, `0` never): reads skip them and an hourly cron deletes them.
+
 ### Supermarket tools
 
 Product, ingredient and nutrition search. Every tool takes an optional `provider` (default `newworld`).

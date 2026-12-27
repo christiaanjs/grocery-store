@@ -6,6 +6,9 @@ import { authenticate } from "./auth/middleware.ts";
 import { handleMcp } from "./mcp/server.ts";
 import { oauthRouter } from "./auth/oauth.ts";
 import { googleRouter } from "./routes/integrations.ts";
+import { stravaRouter } from "./routes/strava.ts";
+import { purgeStravaActivities } from "./db/activity.ts";
+import { expiredBefore } from "./strava/retention.ts";
 
 function isAllowedOrigin(origin: string, allowedOrigin: string, allowSubdomains: boolean): boolean {
   if (!allowedOrigin || !origin) return false;
@@ -52,6 +55,7 @@ app.route("/", oauthRouter);
 // ── Google Keep integration routes ───────────────────────────────────────
 
 app.route("/integrations/google", googleRouter);
+app.route("/integrations/strava", stravaRouter);
 
 // ── MCP endpoint ─────────────────────────────────────────────────────────
 
@@ -61,4 +65,10 @@ app.post("/mcp", requireAuth, (c) => handleMcp(c.req.raw, c.env, c.get("userId")
 
 app.get("/", (c) => c.text("grocery-store MCP server"));
 
-export default app;
+export default {
+  fetch: app.fetch,
+  // Removes imported Strava data once it is past the deployment's retention period.
+  scheduled: async (_controller, env) => {
+    await purgeStravaActivities(env.DB, expiredBefore(env.STRAVA_DATA_RETENTION_DAYS));
+  },
+} satisfies ExportedHandler<Env>;

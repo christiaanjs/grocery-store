@@ -1,7 +1,7 @@
 import { getValidToken, clearTokens } from "./auth.ts";
-export type { PantryItem, MealIngredient, MealEntryData, GroceryItem, IngredientMacrosData, FoodLogEntryData, NutritionTotals, SupermarketProduct, PricedGroceryItem, GroceryPricing, IngredientDetail, MealSlot, PlanTargets, PlanEvaluation, TargetStatus, NutrientRange } from "../../types/shared.ts";
+export type { PantryItem, MealIngredient, MealEntryData, GroceryItem, IngredientMacrosData, FoodLogEntryData, NutritionTotals, SupermarketProduct, PricedGroceryItem, GroceryPricing, IngredientDetail, MealSlot, PlanTargets, PlanEvaluation, TargetStatus, NutrientRange, ActivityDay, ActivityEntry, ActivitySettings } from "../../types/shared.ts";
 import { MEAL_SLOTS } from "../../types/shared.ts";
-import type { PantryItem, MealIngredient, MealEntryData, GroceryItem, IngredientMacrosData, FoodLogEntryData, NutritionTotals, SupermarketProduct, GroceryPricing, IngredientDetail, MealSlot, PlanTargets, PlanEvaluation, NutrientRange } from "../../types/shared.ts";
+import type { PantryItem, MealIngredient, MealEntryData, GroceryItem, IngredientMacrosData, FoodLogEntryData, NutritionTotals, SupermarketProduct, GroceryPricing, IngredientDetail, MealSlot, PlanTargets, PlanEvaluation, NutrientRange, ActivityDay, ActivitySettings } from "../../types/shared.ts";
 
 const WORKER_BASE = import.meta.env.VITE_WORKER_URL ?? "";
 
@@ -302,7 +302,13 @@ export const logMealToFoodLog = (
 // ── Targets and plan evaluation ───────────────────────────────────────────
 
 export async function getPlanTargets(): Promise<PlanTargets> {
-  const [preference] = await mcpCall<{ value: string }[]>("preferences_list", { key: "nutrition_targets" });
+  // With nothing saved, the tool answers in prose rather than an empty list.
+  const [preference] = await mcpCall<{ value: string }[]>("preferences_list", { key: "nutrition_targets" }).catch(
+    (err: unknown) => {
+      if (err instanceof Error && err.message.includes("No preference found")) return [];
+      throw err;
+    },
+  );
   if (!preference) return { per_day: {} };
   try {
     const parsed = JSON.parse(preference.value) as Partial<PlanTargets>;
@@ -315,6 +321,7 @@ export async function getPlanTargets(): Promise<PlanTargets> {
 // null clears a value; a key left out is unchanged.
 export const setPlanTargets = (targets: {
   per_day: Partial<Record<keyof NutritionTotals, NutrientRange | null>>;
+  base_calories: NutrientRange | null;
   budget_per_week: number | null;
   servings: number | null;
 }) => mcpCall<PlanTargets>("plan_targets_set", targets as unknown as Record<string, unknown>);
@@ -382,3 +389,38 @@ export const importProductNutrition = (name: string, productId: string) =>
 
 export const listIngredients = () =>
   mcpCall<{ ingredients: { name: string; aliases: string[] }[] }>("ingredient_list", {});
+
+// ── Activity and Strava ───────────────────────────────────────────────────
+
+export const getActivityDay = (date: string) => mcpCall<ActivityDay>("activity_get", { date });
+
+export const logActivity = (date: string, name: string, calories: number) =>
+  mcpCall<ActivityDay>("activity_log", { date, name, calories });
+
+export const deleteActivity = (id: string) => mcpCall<{ deleted: number }>("activity_delete", { ids: [id] });
+
+export const setActivitySettings = (settings: Partial<ActivitySettings>) =>
+  mcpCall<ActivitySettings>("activity_settings_set", settings as Record<string, unknown>);
+
+export interface StravaStatus {
+  configured: boolean;
+  connected: boolean;
+  athlete_name: string | null;
+  // null: imported data is kept for good.
+  retention_days: number | null;
+}
+
+const postJson = <T>(path: string, body: unknown) =>
+  apiCall<T>(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+
+export const getStravaStatus = () => apiCall<StravaStatus>("/integrations/strava");
+
+export const startStravaConnect = () => postJson<{ redirect_url: string }>("/integrations/strava/authorize", {});
+
+export const completeStravaConnect = (code: string, state: string, scope: string) =>
+  postJson<{ success: boolean }>("/integrations/strava/complete", { code, state, scope });
+
+export const disconnectStrava = () => apiCall<{ success: boolean }>("/integrations/strava", { method: "DELETE" });
+
+export const importStravaDay = (date: string) =>
+  postJson<{ imported: number; without_calories: string[] }>("/integrations/strava/import", { date });

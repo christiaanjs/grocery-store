@@ -1,6 +1,7 @@
 import type { Env, McpRequest, McpResponse, ToolResult } from "../types.ts";
 import { getOrCreateHousehold } from "../db/queries.ts";
 import type { Defer } from "../supermarkets/price-cache.ts";
+import { ACTIVITY_TOOLS, handleActivityTool } from "./tools/activity.ts";
 import { FEEDBACK_TOOLS, handleFeedbackTool } from "./tools/feedback.ts";
 import { GROCERY_TOOLS, handleGroceryTool } from "./tools/grocery.ts";
 import { MEAL_TOOLS, handleMealTool } from "./tools/meals.ts";
@@ -11,7 +12,7 @@ import { PREFERENCE_TOOLS, handlePreferenceTool } from "./tools/preferences.ts";
 import { PLAN_TOOLS, handlePlanTool } from "./tools/plan.ts";
 import { INGREDIENT_TOOLS, handleIngredientTool } from "./tools/ingredients.ts";
 
-const ALL_TOOLS = [...PANTRY_TOOLS, ...MEAL_TOOLS, ...PREFERENCE_TOOLS, ...FEEDBACK_TOOLS, ...GROCERY_TOOLS, ...NUTRITION_TOOLS, ...SUPERMARKET_TOOLS, ...PLAN_TOOLS, ...INGREDIENT_TOOLS];
+const ALL_TOOLS = [...PANTRY_TOOLS, ...MEAL_TOOLS, ...PREFERENCE_TOOLS, ...FEEDBACK_TOOLS, ...GROCERY_TOOLS, ...NUTRITION_TOOLS, ...SUPERMARKET_TOOLS, ...PLAN_TOOLS, ...INGREDIENT_TOOLS, ...ACTIVITY_TOOLS];
 const PROTOCOL_VERSION = "2024-11-05";
 
 export async function handleMcp(request: Request, env: Env, userId: string, defer: Defer): Promise<Response> {
@@ -94,12 +95,16 @@ async function dispatch(req: McpRequest, env: Env, userId: string, defer: Defer)
 
       const isIngredientTool = INGREDIENT_TOOLS.some((t) => t.name === params.name);
 
-      if (!isIngredientTool && !isPlanTool && !isPantryTool && !isMealTool && !isPreferenceTool && !isFeedbackTool && !isGroceryTool && !isNutritionTool && !isSupermarketTool) {
+      const isActivityTool = ACTIVITY_TOOLS.some((t) => t.name === params.name);
+
+      if (!isActivityTool && !isIngredientTool && !isPlanTool && !isPantryTool && !isMealTool && !isPreferenceTool && !isFeedbackTool && !isGroceryTool && !isNutritionTool && !isSupermarketTool) {
         return { jsonrpc: "2.0", id, error: { code: -32601, message: `Unknown tool: ${params.name}` } };
       }
 
       let toolResult: ToolResult;
-      if (isIngredientTool) {
+      if (isActivityTool) {
+        toolResult = await handleActivityTool(params.name, args, env, householdId, userId);
+      } else if (isIngredientTool) {
         toolResult = await handleIngredientTool(params.name, args, env.DB, householdId, { defer, batch: env.PRICE_BATCH_LOOKUP !== "false" });
       } else if (isPlanTool) {
         toolResult = await handlePlanTool(params.name, args, env.DB, householdId, { defer, batch: env.PRICE_BATCH_LOOKUP !== "false" });
