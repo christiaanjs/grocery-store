@@ -23,6 +23,7 @@ export default defineConfig(async () => {
             GOOGLE_CLIENT_ID: "test-google-client-id",
             GOOGLE_CLIENT_SECRET: "test-google-client-secret",
             INTEGRATION_SECRET: "test-integration-secret-for-vitest-32ch",
+            STRAVA_DATA_RETENTION_DAYS: "7", // not whatever wrangler.toml deploys with
             STRAVA_CLIENT_ID: "test-strava-client-id",
             STRAVA_CLIENT_SECRET: "test-strava-client-secret",
             TEST_MIGRATIONS: migrations,

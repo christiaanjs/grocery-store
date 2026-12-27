@@ -29,7 +29,7 @@ DEFAULT_OAUTH_PROVIDER = "github"
 PRICE_BATCH_LOOKUP = "true"
 # Days imported Strava data is kept; "0" keeps it for good.
 # Strava's API policy allows at most 7.
-STRAVA_DATA_RETENTION_DAYS = "7"
+STRAVA_DATA_RETENTION_DAYS = "0"
 
 # Secrets (never put values here — set via: wrangler secret put <NAME>)
 # DEV_TOKEN
