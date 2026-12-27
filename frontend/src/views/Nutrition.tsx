@@ -20,6 +20,7 @@ import {
 } from "../api.ts";
 import { localDateStr } from "../hooks/useUrlState.ts";
 import { findProfile, loggableNames, namesFrom, prefill, previewEntry, type KnownIngredient } from "../logging.ts";
+import { forecastDay } from "../forecast.ts";
 import { unitOptions } from "../../../types/units.ts";
 
 const MEAL_CATEGORIES = ["breakfast", "lunch", "dinner", "snack"];
@@ -120,6 +121,7 @@ export function Nutrition({ onAuthError }: Props) {
   // ── Daily log state ──────────────────────────────────────────────────────
   const [date, setDate] = useState(() => localDateStr(new Date()));
   const [entries, setEntries] = useState<FoodLogEntryData[]>([]);
+  const [entriesDate, setEntriesDate] = useState<string | null>(null);
   const [totals, setTotals] = useState<NutritionTotals>(zeroTotals());
   const [incomplete, setIncomplete] = useState<Partial<Record<keyof NutritionTotals, string[]>>>({});
   const [loading, setLoading] = useState(true);
@@ -155,6 +157,7 @@ export function Nutrition({ onAuthError }: Props) {
     try {
       const day = await getFoodLogDay(date);
       setEntries(day.entries);
+      setEntriesDate(date);
       setTotals(day.totals);
       setIncomplete(day.incomplete ?? {});
     } catch (err) {
@@ -362,25 +365,29 @@ export function Nutrition({ onAuthError }: Props) {
 
   // A "≥" marks a total that some entry had no value for.
   const atLeast = (field: keyof NutritionTotals) => (incomplete[field] ? "≥" : "");
-  const planDay = plan?.days[0];
   const plannedMeals = plan ? [...plan.meals].sort((a, b) => MEAL_SLOTS.indexOf(a.slot) - MEAL_SLOTS.indexOf(b.slot)) : [];
+  // Both halves load separately, so wait until they describe the same day.
+  const forecast =
+    plan && entriesDate === date && !loading
+      ? forecastDay({ entries, totals, incomplete }, plannedMeals, plan.targets.per_day)
+      : null;
   const incompleteNames = [
     ...new Set([...Object.values(incomplete).flat(), ...plannedMeals.flatMap(m => m.not_counted)]),
   ];
-  const hasLowerBound = incompleteNames.length > 0 || !!planDay?.incomplete.length;
+  const hasLowerBound = incompleteNames.length > 0 || plannedMeals.some(m => m.incomplete.length > 0);
 
   const stat = ({ key, label, unit }: (typeof NUTRIENTS)[number], small: boolean) => {
-    const status = planDay?.against_targets[key];
+    const status = forecast?.against_targets[key];
     return (
       <div key={key} class={`nutrition-total-stat${small ? " nutrition-total-stat--small" : ""}`}>
         <span class="nutrition-total-value">{atLeast(key)}{round1(totals[key])}{unit}</span>
         <span class="nutrition-total-label">{label}</span>
-        {planDay && (
+        {forecast && (
           <span
             class={`nutrition-total-plan${status ? ` target--${status}` : ""}`}
-            title={status ? `Plan is ${status} target` : undefined}
+            title={status ? `Forecast is ${status} target` : undefined}
           >
-            Plan {planDay.incomplete.includes(key) ? "≥" : ""}{round1(planDay.per_person[key])}{unit}
+            Forecast {forecast.incomplete.includes(key) ? "≥" : ""}{round1(forecast.totals[key])}{unit}
             {status && <span class="target-mark" aria-label={`${status} target`}>{STATUS_MARK[status]}</span>}
           </span>
         )}
@@ -430,10 +437,10 @@ export function Nutrition({ onAuthError }: Props) {
             {NUTRIENTS.slice(4).map(n => stat(n, true))}
           </div>
 
-          {planDay && (
+          {forecast && (
             <p class="nutrition-form-hint">
-              Large figures are what you've logged. Plan is one serving of each planned meal
-              {Object.keys(planDay.against_targets).length > 0 ? ", compared with your daily targets" : ""}.
+              Large figures are what you've logged. Forecast adds one serving of each planned meal you haven't logged
+              {Object.keys(forecast.against_targets).length > 0 ? ", and is compared with your daily targets" : ""}.
             </p>
           )}
 
@@ -457,7 +464,10 @@ export function Nutrition({ onAuthError }: Props) {
                   <li key={meal.slot} class="nutrition-entry">
                     <div class="nutrition-entry-info">
                       <span class="nutrition-entry-name">{meal.name}</span>
-                      <span class="nutrition-entry-meta">{meal.slot}</span>
+                      <span class="nutrition-entry-meta">
+                        {meal.slot}
+                        {forecast?.logged.has(meal.slot) ? " · logged" : ""}
+                      </span>
                       {meal.not_counted.length > 0 && (
                         <span class="nutrition-entry-gap">Not counted: {meal.not_counted.join(", ")}</span>
                       )}
