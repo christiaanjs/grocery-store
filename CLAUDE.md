@@ -337,7 +337,7 @@ GitHub OAuth 2.1 with PKCE. The Worker acts as both an OAuth server (to Claude.a
 
 Returns `invalid_grant` (RFC 6749) when a refresh token is expired or invalid, so clients restart the auth flow rather than retrying indefinitely.
 
-Refresh tokens rotate on each use and expire after 90 days unused. The web app shares one refresh between parallel requests and tabs, and stays signed in through temporary refresh failures (`frontend/src/auth.ts`).
+Refresh tokens rotate on each use and expire after 30 days unused. The web app shares one refresh between parallel requests and tabs, and stays signed in through temporary refresh failures (`frontend/src/auth.ts`).
 
 ---
 

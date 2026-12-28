@@ -1,6 +1,6 @@
 export const ACCESS_TOKEN_TTL = 3600; // 1 hour in seconds
 // Rotated on every refresh, so this is how long a session survives without use.
-export const REFRESH_TOKEN_TTL = 90 * 24 * 3600; // 90 days in seconds
+export const REFRESH_TOKEN_TTL = 30 * 24 * 3600; // 30 days in seconds
 
 export interface JwtPayload {
   sub: string;
