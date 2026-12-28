@@ -10,24 +10,35 @@ export interface UrlState {
   to: string | undefined;
 }
 
+const STORAGE_KEY_TAB = "last_tab";
+
+const TAB_PATHS: Record<Tab, string> = {
+  pantry: "/pantry",
+  meals: "/meal-plan",
+  grocery: "/grocery",
+  history: "/history",
+  nutrition: "/nutrition",
+  targets: "/targets",
+  integrations: "/integrations",
+};
+
+const TABS = Object.keys(TAB_PATHS) as Tab[];
+
+export function rememberTab(tab: Tab): void {
+  localStorage.setItem(STORAGE_KEY_TAB, tab);
+}
+
+function rememberedTab(): Tab {
+  const saved = localStorage.getItem(STORAGE_KEY_TAB);
+  return TABS.find((t) => t === saved) ?? "meals";
+}
+
 export function parseUrl(): UrlState {
   const path = window.location.pathname;
   const params = new URLSearchParams(window.location.search);
   return {
-    tab:
-      path === "/pantry"
-        ? "pantry"
-        : path === "/grocery"
-        ? "grocery"
-        : path === "/history"
-        ? "history"
-        : path === "/nutrition"
-        ? "nutrition"
-        : path === "/targets"
-        ? "targets"
-        : path === "/integrations"
-        ? "integrations"
-        : "meals",
+    // A path naming a tab wins; "/" (how the installed app opens) restores the last one.
+    tab: TABS.find((t) => TAB_PATHS[t] === path) ?? rememberedTab(),
     filter: (params.get("filter") ?? "all") as Filter,
     search: params.get("search") ?? "",
     category: params.get("category") ?? undefined,
@@ -37,20 +48,7 @@ export function parseUrl(): UrlState {
 }
 
 function buildUrl(state: UrlState): string {
-  const path =
-    state.tab === "meals"
-      ? "/meal-plan"
-      : state.tab === "grocery"
-      ? "/grocery"
-      : state.tab === "history"
-      ? "/history"
-      : state.tab === "nutrition"
-      ? "/nutrition"
-      : state.tab === "targets"
-      ? "/targets"
-      : state.tab === "integrations"
-      ? "/integrations"
-      : "/pantry";
+  const path = TAB_PATHS[state.tab];
   const params = new URLSearchParams();
   if (state.filter !== "all") params.set("filter", state.filter);
   if (state.search) params.set("search", state.search);

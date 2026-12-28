@@ -72,10 +72,15 @@ function isExpiringSoon(): boolean {
 
 // ── Refresh ───────────────────────────────────────────────────────────────
 
-async function refreshAccessToken(): Promise<boolean> {
+// Throws when the refresh fails for a reason that may pass (offline, server error),
+// so the session is kept. Tokens are cleared only when the server rejects them.
+async function refreshAccessToken(): Promise<void> {
   const refreshToken = localStorage.getItem(STORAGE_KEY_REFRESH);
   const clientId = localStorage.getItem(STORAGE_KEY_CLIENT);
-  if (!refreshToken || !clientId) return false;
+  if (!refreshToken || !clientId) {
+    clearTokens();
+    return;
+  }
 
   const params = new URLSearchParams({
     grant_type: "refresh_token",
@@ -89,10 +94,16 @@ async function refreshAccessToken(): Promise<boolean> {
     body: params.toString(),
   });
 
+  // Signed out, or signed in again, while the request was in flight.
+  const superseded = () => localStorage.getItem(STORAGE_KEY_REFRESH) !== refreshToken;
+
   if (!res.ok) {
     const data = (await res.json().catch(() => ({}))) as { error?: string };
-    if (data.error === "invalid_grant") clearTokens();
-    return false;
+    if (data.error === "invalid_grant" || data.error === "invalid_client") {
+      if (!superseded()) clearTokens();
+      return;
+    }
+    throw new Error(`Could not refresh the session: ${res.status}`);
   }
 
   const data = (await res.json()) as {
@@ -100,8 +111,27 @@ async function refreshAccessToken(): Promise<boolean> {
     refresh_token: string;
     expires_in: number;
   };
-  storeTokens(data.access_token, data.refresh_token, data.expires_in);
-  return true;
+  if (!superseded()) storeTokens(data.access_token, data.refresh_token, data.expires_in);
+}
+
+// A refresh token works only once, so parallel requests (in this tab or another)
+// must share one refresh rather than each spending the same token.
+let pendingRefresh: Promise<void> | null = null;
+
+function refreshOnce(): Promise<void> {
+  const run = async () => {
+    // Another tab may have refreshed while this one waited for the lock.
+    if (isExpiringSoon()) await refreshAccessToken();
+  };
+  pendingRefresh ??= (async () => {
+    try {
+      if (navigator.locks) await navigator.locks.request("oauth-refresh", run);
+      else await run();
+    } finally {
+      pendingRefresh = null;
+    }
+  })();
+  return pendingRefresh;
 }
 
 // ── Auth flow entry points ────────────────────────────────────────────────
@@ -164,11 +194,16 @@ export async function handleCallback(searchParams: URLSearchParams): Promise<voi
 
 // ── Token getter with auto-refresh ───────────────────────────────────────
 
+/** Returns null when signed out; throws if an expired token can't be refreshed right now. */
 export async function getValidToken(): Promise<string | null> {
   if (!getAccessToken()) return null;
   if (isExpiringSoon()) {
-    const ok = await refreshAccessToken();
-    if (!ok) return null;
+    try {
+      await refreshOnce();
+    } catch (err) {
+      // The refresh starts early, so the current token may still be good.
+      if (Date.now() >= Number(localStorage.getItem(STORAGE_KEY_EXP))) throw err;
+    }
   }
   return getAccessToken();
 }
