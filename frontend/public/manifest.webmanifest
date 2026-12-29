@@ -15,6 +15,7 @@
   ],
   "shortcuts": [
     { "name": "Grocery List", "url": "/grocery", "icons": [{ "src": "/icon-192.png", "sizes": "192x192", "type": "image/png" }] },
-    { "name": "Pantry", "url": "/pantry", "icons": [{ "src": "/icon-192.png", "sizes": "192x192", "type": "image/png" }] }
+    { "name": "Pantry", "url": "/pantry", "icons": [{ "src": "/icon-192.png", "sizes": "192x192", "type": "image/png" }] },
+    { "name": "Nutrition", "url": "/nutrition", "icons": [{ "src": "/icon-192.png", "sizes": "192x192", "type": "image/png" }] }
   ]
 }
