@@ -339,6 +339,10 @@ Returns `invalid_grant` (RFC 6749) when a refresh token is expired or invalid, s
 
 Refresh tokens rotate on each use and expire after 30 days unused. The web app shares one refresh between parallel requests and tabs, and stays signed in through temporary refresh failures (`frontend/src/auth.ts`).
 
+### Installed app (PWA)
+
+The last tab is restored when the app opens at `/`. Grocery list ticks are saved on the device for a day (`frontend/src/ticks.ts`). Views showing data that Claude can change refetch quietly on return to the app (`useRefreshOnReturn`); a new one should too, without resetting forms or showing a spinner. Home screen shortcuts are in both manifests.
+
 ---
 
 ## Environment variables

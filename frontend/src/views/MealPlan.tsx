@@ -9,6 +9,7 @@ import type { DateClickArg } from "@fullcalendar/interaction";
 import type { DatesSetArg, EventClickArg, EventInput, EventDropArg } from "@fullcalendar/core";
 import { getMealPlan, setMeals, deleteMeals, moveMeal, MEAL_SLOTS, type MealSlot, getMealFeedback, setMealFeedback, logMealToFoodLog, type MealEntryData, type MealFeedback } from "../api.ts";
 import { replaceUrl, inferInitialView, localDateStr } from "../hooks/useUrlState.ts";
+import { useRefreshOnReturn } from "../hooks/useRefreshOnReturn.ts";
 import { useMediaQuery } from "../hooks/useMediaQuery.ts";
 import { MealAgenda } from "./MealAgenda.tsx";
 import { addDays } from "../agenda.ts";
@@ -85,6 +86,10 @@ export function MealPlan({ onAuthError, initialFrom, initialTo }: Props) {
     // doesn't drift backwards via FullCalendar's overflow padding days.
     void showRange(startStr.slice(0, 10), endStr.slice(0, 10), localDateStr(view.currentStart), localDateStr(view.currentEnd));
   }
+
+  useRefreshOnReturn(() => {
+    if (range) reload(range.from, range.to).catch(onAuthError);
+  });
 
   // ── Drag-and-drop: move or swap ────────────────────────────────────────
 

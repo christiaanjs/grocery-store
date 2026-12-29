@@ -3,6 +3,7 @@ import { useState, useEffect, useRef } from "preact/hooks";
 import { listPantryItems, updatePantryItem, markItemsOut, deletePantryItem, renamePantryItem, type PantryItem } from "../api.ts";
 import { IngredientDetails } from "./IngredientDetails.tsx";
 import { replaceUrl, type Filter } from "../hooks/useUrlState.ts";
+import { useRefreshOnReturn } from "../hooks/useRefreshOnReturn.ts";
 
 const DESKTOP_PAGE_SIZE = 25;
 const MOBILE_PAGE_SIZE = 10;
@@ -70,25 +71,34 @@ export function Pantry({ onAuthError, initialFilter, initialSearch, initialCateg
     return () => document.removeEventListener("mousedown", onDocClick);
   }, [categoryOpen]);
 
-  async function load() {
-    setLoading(true);
-    setError(null);
+  const latestLoad = useRef(0);
+
+  // A quiet load keeps the page and what's on screen, even if it fails.
+  async function load(quiet = false) {
+    const request = ++latestLoad.current;
+    if (!quiet) {
+      setLoading(true);
+      setError(null);
+    }
     try {
       const opts: { in_stock?: boolean } = {};
       if (filter === "in_stock") opts.in_stock = true;
       if (filter === "out_of_stock") opts.in_stock = false;
       const data = await listPantryItems(opts);
+      if (request !== latestLoad.current) return;
       setItems(data);
-      setPage(1);
+      if (!quiet) setPage(1);
     } catch (err) {
+      if (request !== latestLoad.current) return;
       onAuthError(err);
-      setError(err instanceof Error ? err.message : "Failed to load pantry");
+      if (!quiet) setError(err instanceof Error ? err.message : "Failed to load pantry");
     } finally {
-      setLoading(false);
+      if (request === latestLoad.current) setLoading(false);
     }
   }
 
   useEffect(() => { void load(); }, [filter]);
+  useRefreshOnReturn(() => void load(true));
 
   useEffect(() => {
     replaceUrl({ tab: "pantry", filter, search, category: categoryFilter.size ? [...categoryFilter].join(",") : undefined, from: undefined, to: undefined });

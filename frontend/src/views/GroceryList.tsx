@@ -3,6 +3,8 @@ import { getGroceryList, bulkUpdatePantry, getGoogleIntegrationStatus, exportGro
 import type { GroceryItem, GroceryPricing, PricedGroceryItem } from "../api.ts";
 import { ProductPicker } from "./ProductPicker.tsx";
 import { localDateStr } from "../hooks/useUrlState.ts";
+import { useRefreshOnReturn } from "../hooks/useRefreshOnReturn.ts";
+import { loadTicks, saveTicks } from "../ticks.ts";
 
 function addDays(date: Date, days: number): Date {
   const d = new Date(date);
@@ -70,7 +72,7 @@ export function GroceryList({ onAuthError }: { onAuthError: (err: unknown) => vo
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
-  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [ticks, setTicks] = useState(() => loadTicks());
   const [marking, setMarking] = useState(false);
   const [keepConnected, setKeepConnected] = useState(false);
   const [exporting, setExporting] = useState(false);
@@ -82,8 +84,14 @@ export function GroceryList({ onAuthError }: { onAuthError: (err: unknown) => vo
   const [pricingBusy, setPricingBusy] = useState(false);
   const [picking, setPicking] = useState<string | null>(null);
   const latestPricing = useRef(0);
+  const latestList = useRef(0);
 
-  const loadPrices = useCallback(async () => {
+  useEffect(() => saveTicks(ticks), [ticks]);
+  // Ticks for items outside this date range are kept, but don't count here.
+  const selected = new Set(items.map(itemKey).filter((key) => key in ticks));
+
+  // A quiet load refreshes what's on screen and leaves it alone if that fails.
+  const loadPrices = useCallback(async (quiet = false) => {
     const request = ++latestPricing.current;
     setPricingBusy(true);
     setPriceError(null);
@@ -93,6 +101,7 @@ export function GroceryList({ onAuthError }: { onAuthError: (err: unknown) => vo
     } catch (err) {
       if (request !== latestPricing.current) return;
       onAuthError(err);
+      if (quiet) return;
       setPricing(null);
       setPriceError(err instanceof Error ? err.message : "Failed to load prices");
     } finally {
@@ -109,20 +118,27 @@ export function GroceryList({ onAuthError }: { onAuthError: (err: unknown) => vo
       });
   }, []);
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    setSelected(new Set());
-    setExportUrl(null);
-    setPicking(null);
-    setPricing(null);
+  const load = useCallback(async (quiet = false) => {
+    const request = ++latestList.current;
+    if (!quiet) {
+      setLoading(true);
+      setError(null);
+      setExportUrl(null);
+      setPicking(null);
+      setPricing(null);
+    }
     try {
-      setItems(await getGroceryList(from, to, includeKeepInStock));
+      const next = await getGroceryList(from, to, includeKeepInStock);
+      if (request !== latestList.current) return;
+      setItems(next);
+      setError(null);
     } catch (err) {
+      if (request !== latestList.current) return;
       onAuthError(err);
-      setError(err instanceof Error ? err.message : "Failed to load");
+      if (!quiet) setError(err instanceof Error ? err.message : "Failed to load");
     } finally {
-      setLoading(false);
+      // A quiet load may have overtaken one that was showing the spinner.
+      if (request === latestList.current) setLoading(false);
     }
   }, [from, to, includeKeepInStock, onAuthError]);
 
@@ -130,6 +146,11 @@ export function GroceryList({ onAuthError }: { onAuthError: (err: unknown) => vo
     void load();
     void loadPrices();
   }, [load, loadPrices]);
+
+  useRefreshOnReturn(() => {
+    void load(true);
+    void loadPrices(true);
+  });
 
   async function copyToClipboard() {
     try {
@@ -157,20 +178,22 @@ export function GroceryList({ onAuthError }: { onAuthError: (err: unknown) => vo
   }
 
   function toggleItem(key: string) {
-    setSelected(prev => {
-      const next = new Set(prev);
-      if (next.has(key)) next.delete(key);
-      else next.add(key);
+    setTicks(prev => {
+      const next = { ...prev };
+      if (key in next) delete next[key];
+      else next[key] = Date.now();
       return next;
     });
   }
 
+  function untick(keys: string[]) {
+    setTicks(prev => Object.fromEntries(Object.entries(prev).filter(([key]) => !keys.includes(key))));
+  }
+
   function toggleSelectAll() {
-    if (selected.size === items.length) {
-      setSelected(new Set());
-    } else {
-      setSelected(new Set(items.map(itemKey)));
-    }
+    const keys = items.map(itemKey);
+    if (selected.size === keys.length) untick(keys);
+    else setTicks(prev => ({ ...prev, ...Object.fromEntries(keys.map(key => [key, Date.now()])) }));
   }
 
   async function markAsBought() {
@@ -189,6 +212,7 @@ export function GroceryList({ onAuthError }: { onAuthError: (err: unknown) => vo
           in_stock: true,
         })),
       );
+      untick(toBuy.map(itemKey));
       await load();
       void loadPrices();
     } catch (err) {
