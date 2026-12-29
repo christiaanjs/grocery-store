@@ -25,6 +25,7 @@ import {
   type NutritionTotals,
 } from "../api.ts";
 import { localDateStr } from "../hooks/useUrlState.ts";
+import { useRefreshOnReturn } from "../hooks/useRefreshOnReturn.ts";
 import { findProfile, loggableNames, namesFrom, prefill, previewEntry, type KnownIngredient } from "../logging.ts";
 import { forecastDay } from "../forecast.ts";
 import { ActivityPanel } from "./ActivityPanel.tsx";
@@ -164,20 +165,26 @@ export function Nutrition({ onAuthError }: Props) {
   const [macroForm, setMacroForm] = useState<MacroFormState>(EMPTY_MACRO_FORM);
   const [editingMacro, setEditingMacro] = useState<string | null>(null);
 
-  const loadDay = useCallback(async () => {
-    setLoading(true);
-    setError(null);
+  const dayRequest = useRef(0);
+  const loadDay = useCallback(async (quiet = false) => {
+    const request = ++dayRequest.current;
+    if (!quiet) {
+      setLoading(true);
+      setError(null);
+    }
     try {
       const day = await getFoodLogDay(date);
+      if (request !== dayRequest.current) return;
       setEntries(day.entries);
       setEntriesDate(date);
       setTotals(day.totals);
       setIncomplete(day.incomplete ?? {});
     } catch (err) {
+      if (request !== dayRequest.current) return;
       onAuthError(err);
-      setError(err instanceof Error ? err.message : "Failed to load food log");
+      if (!quiet) setError(err instanceof Error ? err.message : "Failed to load food log");
     } finally {
-      setLoading(false);
+      if (request === dayRequest.current) setLoading(false);
     }
   }, [date, onAuthError]);
 
@@ -218,28 +225,40 @@ export function Nutrition({ onAuthError }: Props) {
   useEffect(() => { void loadActivity(); }, [loadActivity]);
   // Without the status there's no import button; everything else still works.
   useEffect(() => { getStravaStatus().then(setStrava).catch(onAuthError); }, [onAuthError]);
+  const planRequest = useRef(0);
+  const loadPlan = useCallback(async (quiet = false) => {
+    const request = ++planRequest.current; // the date can change before this finishes
+    if (!quiet) {
+      setPlan(null);
+      setPlanError(null);
+      setPlanLoading(true);
+    }
+    try {
+      const meals = await getMealPlan(date, date);
+      // Evaluating an empty day is an error, so only ask when something is planned.
+      const next = meals.length > 0 ? await evaluatePlan(date, date, { costs: false }) : null;
+      if (request !== planRequest.current) return;
+      setPlan(next);
+      setPlanError(null);
+    } catch (err) {
+      onAuthError(err);
+      if (request === planRequest.current && !quiet) {
+        setPlanError(err instanceof Error ? err.message : "Failed to load the meal plan");
+      }
+    } finally {
+      if (request === planRequest.current) setPlanLoading(false);
+    }
+  }, [date, onAuthError]);
   // Reloads on returning from the macros library, which changes planned values.
   useEffect(() => {
+    if (mode === "log") void loadPlan();
+  }, [mode, loadPlan]);
+  useRefreshOnReturn(() => {
     if (mode !== "log") return;
-    let stale = false; // the date can change before this finishes
-    setPlan(null);
-    setPlanError(null);
-    setPlanLoading(true);
-    void (async () => {
-      try {
-        const meals = await getMealPlan(date, date);
-        // Evaluating an empty day is an error, so only ask when something is planned.
-        const next = meals.length > 0 ? await evaluatePlan(date, date, { costs: false }) : null;
-        if (!stale) setPlan(next);
-      } catch (err) {
-        onAuthError(err);
-        if (!stale) setPlanError(err instanceof Error ? err.message : "Failed to load the meal plan");
-      } finally {
-        if (!stale) setPlanLoading(false);
-      }
-    })();
-    return () => { stale = true; };
-  }, [date, mode, onAuthError]);
+    void loadDay(true);
+    void loadActivity();
+    void loadPlan(true);
+  });
   useEffect(() => { void loadMacros(); }, [loadMacros]);
   // Other names only widen the suggestions, so the form still works if this fails.
   useEffect(() => {

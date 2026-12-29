@@ -8,7 +8,7 @@ import { MealHistory } from "./views/MealHistory.tsx";
 import { Nutrition } from "./views/Nutrition.tsx";
 import { Targets } from "./views/Targets.tsx";
 import { Integrations } from "./views/Integrations.tsx";
-import { parseUrl, pushUrl, type Tab, type Filter, type UrlState } from "./hooks/useUrlState.ts";
+import { parseUrl, pushUrl, replaceUrl, rememberTab, type Tab, type Filter, type UrlState } from "./hooks/useUrlState.ts";
 
 const DEV_TOKEN = import.meta.env.VITE_DEV_TOKEN as string | undefined;
 
@@ -44,7 +44,13 @@ export function App() {
     return () => window.removeEventListener("keydown", onKey);
   }, [menuOpen]);
 
+  useEffect(() => rememberTab(tab), [tab]);
+
   useEffect(() => {
+    // Name the tab in the URL, so going back to this entry returns to it even after
+    // the remembered tab has changed. The callback does this once it has used its code.
+    if (location.pathname === "/") replaceUrl(parseUrl());
+
     // Dev token bypasses OAuth entirely — no GitHub login required
     if (DEV_TOKEN) {
       setAuthed(true);
@@ -56,7 +62,7 @@ export function App() {
     if (location.pathname === "/callback") {
       handleCallback(params)
         .then(() => {
-          history.replaceState(null, "", "/meal-plan");
+          replaceUrl(parseUrl());
           setAuthed(true);
         })
         .catch((err: unknown) => {
